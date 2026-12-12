@@ -1,0 +1,77 @@
+# TapTheMap
+
+A personal practice site for the daily tap-the-globe geography game. You get a place name, tap where it is on a 3D globe, and score up to 100 points by distance. The goal is a **950+ day**, every day.
+
+Practice leans toward weak spots: the Pacific islands, Central & South Asia, Africa south of the Sahara, and the far-flung overseas territories.
+
+## Modes
+
+- **5-round game**: five places, rounds weighted ×1 ×1 ×2 ×3 ×3, scored out of 1000. Picks lean toward your weakest regions.
+- **Smart review**: spaced repetition. Places you miss come back after 10 minutes, then 1 day, 3 days, 1 week and longer as you nail them (95+, about 250 km). A miss inside a session reappears a few places later.
+- **Region drill**: endless places from one region, or from all your focus regions.
+
+Every region has an **adaptive level** from 1 to 5. Average 88+ over 10 rounds and harder places unlock; drop below 60 and it eases off.
+
+After each tap you see the distance, points, an arc to the answer, the target country outlined, which country you actually tapped, the three nearest well-known towns with distance and direction (e.g. "Lae is 300 km N of Port Moresby"), and a one-line fact.
+
+## Scoring (same rules as the real game's published client code)
+
+| Distance | Points |
+|---|---|
+| 50 km | 99 |
+| 250 km | 95 |
+| 500 km | 90 |
+| 1,000 km | 81 |
+| 2,000 km | 65 |
+| 3,000 km | 52 |
+
+- **Formula:** `100 × e^(−3.5 × km / 16,250)`. It's 0 beyond about 16,250 km.
+- **Right country:** your score is lifted to at least `25 + 0.75 × score`.
+- **Right continent, on land:** your score is lifted to at least `10 + 0.9 × score`.
+- **Limits on the lift:** it's capped at 80 and never lowers your score.
+
+## Stats
+
+- **Headline numbers:**
+  - real average score;
+  - practice average;
+  - share of rounds at 95+;
+  - right-country rate;
+  - the median distance you're off when the country is right ("right country, wrong spot");
+  - places mastered.
+- **Trend chart:** practice and real scores against the 950 goal line.
+- **Region list:** weakest first, with a Drill button for each.
+- **Weakest countries**, and your **recent misses**, which can be reviewed in one tap.
+
+**Log score:** paste the game's share text (`www.maptap.gg December 12 / 83🔥 95🎉 … / Final score: 845`), or type the score in. Flag and per-line formats work too.
+
+All data stays in your browser's `localStorage`. Use **Settings → Export backup** to move it to another device.
+
+## Running it
+
+It's a static site with no build step. Any static host works, GitHub Pages included.
+
+```sh
+npm run serve        # http://localhost:8080
+npm test             # scoring + share-parser checks
+```
+
+## Data
+
+`data/places.js` (about 2,200 places) and `data/countries.js` are generated:
+
+```sh
+npm install
+curl -L -o tools/ne_10m_populated_places_simple.geojson \
+  https://cdn.jsdelivr.net/gh/nvkelso/natural-earth-vector@master/geojson/ne_10m_populated_places_simple.geojson
+npm run build:data
+```
+
+- **Hand-curated places:** `tools/curated.js` holds about 640 landmarks, natural wonders, islands, national parks and overseas territories, each with a short fact. Add rows there and rebuild.
+- **Cities:** [Natural Earth](https://www.naturalearthdata.com/) populated places. The focus regions get deeper coverage.
+- **Borders and country detection:** Natural Earth 1:50m via [world-atlas](https://github.com/topojson/world-atlas).
+- **Country names and regions:** [world-countries](https://github.com/mledoze/countries).
+- **Imagery:** NASA Blue Marble, via [three-globe](https://github.com/vasturiano/three-globe)'s example texture.
+- **Globe rendering:** [globe.gl](https://github.com/vasturiano/globe.gl).
+
+TapTheMap is an independent practice tool and isn't affiliated with MapTap.

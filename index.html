@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#060a14">
+  <meta name="description" content="Personal geography practice: tap places on a globe, aim for 950+.">
+  <title>TapTheMap</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='44' fill='%231d4ed8'/><path d='M30 40c8-10 22-6 26 2s14 6 16 16-10 18-20 14-6-12-14-12-16-10-8-20z' fill='%234be3a2'/><circle cx='68' cy='30' r='6' fill='%23ff6b6b'/></svg>">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div id="globe" aria-label="Globe: drag to rotate, pinch or scroll to zoom, tap to guess"></div>
+
+  <!-- Home -->
+  <section id="home" class="panel home" hidden>
+    <div class="content">
+      <div class="brand"><span class="logo"></span>TapTheMap</div>
+      <p class="tagline">Daily-globe practice. Aim: 950+ every day.</p>
+      <p id="home-stats" class="home-stats"></p>
+      <div class="modes">
+        <button id="play-daily" class="mode-card primary">
+          <span class="mode-title">5-round game</span>
+          <span class="mode-sub">Same scoring as the real thing: ×1 ×1 ×2 ×3 ×3, out of 1000. Picks lean toward your weak regions.</span>
+        </button>
+        <button id="play-srs" class="mode-card">
+          <span class="mode-title">Smart review</span>
+          <span class="mode-sub" id="srs-sub"></span>
+        </button>
+        <div class="mode-card drill">
+          <span class="mode-title">Region drill</span>
+          <span class="mode-sub">Endless places in one region. Stop whenever you like.</span>
+          <div class="drill-row">
+            <select id="drill-region" aria-label="Region to drill"></select>
+            <button id="play-drill" class="btn primary">Start</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Play HUD -->
+  <div id="hud" hidden>
+    <div class="hud-top">
+      <button id="quit" class="icon-btn" title="Leave (Esc)" aria-label="Leave game">✕</button>
+      <div class="round-info"></div>
+      <div class="total"></div>
+    </div>
+    <div id="prompt"><span class="lbl">Tap</span><span class="name"></span><span class="type"></span></div>
+  </div>
+  <div id="zoomctl" hidden>
+    <button id="toggle-borders" class="icon-btn" title="Show country borders" aria-label="Toggle borders">▦</button>
+    <button id="zoom-in" class="icon-btn" aria-label="Zoom in">+</button>
+    <button id="zoom-out" class="icon-btn" aria-label="Zoom out">−</button>
+  </div>
+  <div id="confirmbar" hidden><button id="confirm-btn" class="btn primary">Confirm tap <kbd>↵</kbd></button><span class="muted">or tap again to move it</span></div>
+  <section id="result" class="sheet" hidden aria-live="polite"></section>
+
+  <!-- End-of-session summary -->
+  <section id="summary" class="panel" hidden><div class="content"></div></section>
+
+  <!-- Stats -->
+  <section id="stats" class="panel" hidden><div class="content"></div></section>
+
+  <!-- Log real scores -->
+  <section id="log" class="panel" hidden>
+    <div class="content">
+      <h2>Log a real MapTap score</h2>
+      <section class="card">
+        <h3>Paste the share text</h3>
+        <p class="muted">After the daily game, tap <b>Share → Copy</b> and paste it here.</p>
+        <textarea id="log-text" rows="4" placeholder="www.maptap.gg December 12&#10;83🔥 95🎉 70😐 99🎯 60🙁&#10;Final score: 845"></textarea>
+        <button id="log-paste-btn" class="btn primary">Save from text</button>
+        <details class="manual">
+          <summary>…or type it in</summary>
+          <div class="manual-grid">
+            <label>Date <input type="date" id="log-date"></label>
+            <label>Total <input type="number" id="log-total" min="-1000" max="1000" inputmode="numeric" placeholder="e.g. 921"></label>
+            <div class="rounds-in">Rounds (optional):
+              <input class="log-round" type="number" min="0" max="100" inputmode="numeric" aria-label="Round 1">
+              <input class="log-round" type="number" min="0" max="100" inputmode="numeric" aria-label="Round 2">
+              <input class="log-round" type="number" min="0" max="100" inputmode="numeric" aria-label="Round 3">
+              <input class="log-round" type="number" min="0" max="100" inputmode="numeric" aria-label="Round 4">
+              <input class="log-round" type="number" min="0" max="100" inputmode="numeric" aria-label="Round 5">
+            </div>
+          </div>
+          <button id="log-manual-btn" class="btn">Save</button>
+        </details>
+        <p id="log-msg" class="form-msg" role="status"></p>
+      </section>
+      <section class="card"><h3>History</h3><div id="log-list"></div></section>
+    </div>
+  </section>
+
+  <!-- Settings -->
+  <section id="settings" class="panel" hidden>
+    <div class="content">
+      <h2>Settings</h2>
+      <section class="card">
+        <label class="switch"><input type="checkbox" id="set-borders"> <span>Show country borders while guessing</span></label>
+        <p class="muted small">Off matches the real game's bare globe. Use it while learning, or the ▦ button during play.</p>
+        <label class="switch"><input type="checkbox" id="set-confirm"> <span>Tap, then confirm</span></label>
+        <p class="muted small">Place a pin first and confirm it. Useful on a phone to avoid mis-taps; the real game commits on the first tap.</p>
+      </section>
+      <section class="card">
+        <h3>Focus regions</h3>
+        <p class="muted small">Focus regions come up about twice as often. Your stats then push practice toward wherever you're weakest.</p>
+        <div id="focus-list" class="focus-list"></div>
+      </section>
+      <section class="card">
+        <h3>Your data</h3>
+        <p class="muted small">Everything is stored in this browser only. Export a backup to move it to another device.</p>
+        <div class="btn-row">
+          <button id="export-btn" class="btn">Export backup</button>
+          <label class="btn">Import backup<input type="file" id="import-file" accept="application/json,.json" hidden></label>
+          <button id="reset-btn" class="btn danger">Erase everything</button>
+        </div>
+      </section>
+      <section class="card about">
+        <h3>How scoring works</h3>
+        <p>Each round: <code>100 × e<sup>−3.5 × km / 16,250</sup></code>, so 100 km ≈ 98, 250 km ≈ 95, 500 km ≈ 90, 1,000 km ≈ 81, 2,000 km ≈ 65.</p>
+        <p>Tap inside the right country and you're lifted to at least <code>25 + 0.75 × score</code>; right continent (on land) to at least <code>10 + 0.9 × score</code>. Both lifts cap at 80.</p>
+        <p>In the 5-round game, rounds 3–5 count ×2, ×3, ×3, so the last two rounds are 60% of the day.</p>
+        <p class="muted small">Places: hand-picked landmarks, islands and territories plus cities from Natural Earth. Borders: Natural Earth 1:50m. Imagery: NASA Blue Marble. An independent practice tool, not affiliated with MapTap.</p>
+      </section>
+    </div>
+  </section>
+
+  <nav id="nav" hidden>
+    <button data-view="home"><span class="ico">◉</span>Play</button>
+    <button data-view="stats"><span class="ico">▤</span>Stats</button>
+    <button data-view="log"><span class="ico">✎</span>Log score</button>
+    <button data-view="settings"><span class="ico">⚙</span>Settings</button>
+  </nav>
+
+  <div id="nogl" class="panel" hidden><div class="content"><h2>WebGL is needed</h2><p>Your browser couldn't start 3D graphics, which the globe needs. Try enabling hardware acceleration or another browser.</p></div></div>
+
+  <script src="js/vendor/topojson-client.min.js"></script>
+  <script src="js/vendor/globe.gl.min.js"></script>
+  <script src="data/countries.js"></script>
+  <script src="data/places.js"></script>
+  <script src="js/geo.js"></script>
+  <script src="js/store.js"></script>
+  <script src="js/engine.js"></script>
+  <script src="js/globe.js"></script>
+  <script src="js/game.js"></script>
+  <script src="js/log.js"></script>
+  <script src="js/stats.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,193 @@
+/*
+ * Place selection: stats-weighted regions, adaptive difficulty per region,
+ * and a Leitner-style spaced-repetition schedule per place.
+ */
+(function () {
+  'use strict';
+  var G = window.TTMGeo, Store = window.TTMStore;
+  var PLACES = window.TTM_PLACES;
+  var byId = {};
+  var byRegion = {};
+  PLACES.forEach(function (p) {
+    byId[p.id] = p;
+    (byRegion[p.r] = byRegion[p.r] || []).push(p);
+  });
+
+  var MIN = 60 * 1000, DAY = 24 * 60 * MIN;
+  // Box -> wait before the place is due again.
+  var INTERVALS = [10 * MIN, 1 * DAY, 3 * DAY, 7 * DAY, 16 * DAY, 35 * DAY, 90 * DAY];
+  var TARGET = 95;       // a "nailed it" round: within ~250 km
+  var MISS = 85;         // below this the place resets to box 0
+  var START_LEVEL = 2;
+  var MAX_LEVEL = 5;
+
+  function rand() { return Math.random(); }
+  function weightedPick(items, weightFn) {
+    var total = 0, ws = items.map(function (it) { var w = Math.max(0, weightFn(it)); total += w; return w; });
+    if (total <= 0) return items.length ? items[Math.floor(rand() * items.length)] : null;
+    var x = rand() * total;
+    for (var i = 0; i < items.length; i++) { x -= ws[i]; if (x <= 0) return items[i]; }
+    return items[items.length - 1];
+  }
+  function shuffle(a) {
+    for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(rand() * (i + 1)); var t = a[i]; a[i] = a[j]; a[j] = t; }
+    return a;
+  }
+
+  function level(region) {
+    var L = Store.state.levels[region];
+    return L ? L.l : START_LEVEL;
+  }
+
+  // How much a region should be practised right now.
+  function regionWeight(region) {
+    var st = Store.regionStats(region, 25);
+    var prior = 72, k = 6;
+    var avg = st.n ? (st.avg * st.n + prior * Math.max(0, k - st.n)) / Math.max(st.n, k) : prior;
+    var weakness = Math.pow(Math.max(0, 100 - avg) / 12, 1.3);
+    weakness = Math.min(5, Math.max(0.5, weakness));
+    var focus = Store.settings().focus.indexOf(region) >= 0 ? 2.2 : 1;
+    var size = Math.sqrt((byRegion[region] || []).length);
+    var w = size * weakness * focus;
+    if (region === 'POL') w *= 0.25;
+    return w;
+  }
+
+  function recentIds(n) {
+    var set = {}, rs = Store.state.rounds;
+    for (var i = Math.max(0, rs.length - n); i < rs.length; i++) set[rs[i].id] = true;
+    return set;
+  }
+
+  function placeWeight(p, lvl, recent, now) {
+    var w;
+    if (p.d <= lvl) w = p.d === lvl ? 2 : p.d === lvl - 1 ? 1.3 : 0.7;
+    else if (p.d === lvl + 1) w = 0.15;
+    else return 0;
+    var srs = Store.state.srs[p.id];
+    if (srs) {
+      var due = srs.due <= now;
+      if (due && srs.last < TARGET) w *= 4;
+      else if (due) w *= 1.5;
+      else if (srs.b >= 4) w *= 0.3;
+    } else {
+      w *= 1.2;
+    }
+    if (recent[p.id]) w *= 0.03;
+    return w;
+  }
+
+  function pickInRegion(region, exclude) {
+    var pool = (byRegion[region] || []).filter(function (p) { return !exclude[p.id]; });
+    var lvl = level(region), recent = recentIds(150), now = Date.now();
+    return weightedPick(pool, function (p) { return placeWeight(p, lvl, recent, now); });
+  }
+
+  function pickRegion(regions, counts, maxPer) {
+    var avail = regions.filter(function (r) { return !maxPer || (counts[r] || 0) < maxPer; });
+    return weightedPick(avail, regionWeight);
+  }
+
+  var Engine = {
+    PLACES: PLACES, byId: byId, byRegion: byRegion,
+    TARGET: TARGET, MISS: MISS, MAX_LEVEL: MAX_LEVEL,
+    level: level,
+    regionWeight: regionWeight,
+
+    // 5 places across the world, weighted toward weak/focus regions.
+    dailyStyle: function () {
+      var counts = {}, exclude = {}, out = [];
+      var regions = G.REGION_ORDER.slice();
+      while (out.length < 5) {
+        var r = pickRegion(regions, counts, 2);
+        var p = r && pickInRegion(r, exclude);
+        if (!p) { regions = regions.filter(function (x) { return x !== r; }); continue; }
+        counts[r] = (counts[r] || 0) + 1;
+        exclude[p.id] = true;
+        out.push(p);
+      }
+      return shuffle(out);
+    },
+
+    // Next place for a region drill ('FOCUS' = any focus region).
+    drillNext: function (region, exclude) {
+      var r = region === 'FOCUS' ? pickRegion(Store.settings().focus.length ? Store.settings().focus : Store.DEFAULT_FOCUS, {}, 0) : region;
+      return pickInRegion(r, exclude || {});
+    },
+
+    dueList: function () {
+      var now = Date.now(), srs = Store.state.srs;
+      return Object.keys(srs).filter(function (id) { return byId[id] && srs[id].due <= now; })
+        .sort(function (a, b) { return (srs[a].last - srs[b].last) || (srs[a].due - srs[b].due); });
+    },
+
+    // Spaced-repetition session: due places first, topped up with weighted new picks.
+    srsSession: function (n, seedIds) {
+      n = n || 10;
+      var ids = (seedIds && seedIds.length ? seedIds : this.dueList()).slice(0, seedIds ? n : 7);
+      var out = ids.map(function (id) { return byId[id]; }).filter(Boolean);
+      var exclude = {};
+      out.forEach(function (p) { exclude[p.id] = true; });
+      var regions = G.REGION_ORDER.slice(), guard = 0;
+      while (out.length < n && guard++ < 100) {
+        var r = pickRegion(regions, {}, 0);
+        var p = pickInRegion(r, exclude);
+        if (p) { exclude[p.id] = true; out.push(p); }
+      }
+      return shuffle(out);
+    },
+
+    // Update spaced repetition + adaptive level after a round.
+    record: function (place, score) {
+      var st = Store.state, now = Date.now();
+      var e = st.srs[place.id] || { b: 0, due: now, n: 0, best: 0, last: 0 };
+      e.n++; e.last = score; e.best = Math.max(e.best, score);
+      if (score >= TARGET) e.b = Math.min(INTERVALS.length - 1, e.b + 1);
+      else if (score < MISS) e.b = 0;
+      else e.b = Math.max(1, e.b);
+      var wait = score >= MISS && score < TARGET ? INTERVALS[e.b] / 2 : INTERVALS[e.b];
+      e.due = now + wait;
+      st.srs[place.id] = e;
+
+      // Adaptive difficulty: every 10 rounds in a region, step the level up or down.
+      var region = place.r;
+      var L = st.levels[region] || { l: START_LEVEL, at: 0 };
+      var inRegion = st.rounds.filter(function (r) { return r.r === region; });
+      var since = inRegion.length - L.at;
+      var change = null;
+      if (since >= 10) {
+        var avg = Store.mean(inRegion.slice(-10).map(function (r) { return r.s; }));
+        if (avg >= 88 && L.l < MAX_LEVEL) { L.l++; change = 'up'; }
+        else if (avg < 60 && L.l > 1) { L.l--; change = 'down'; }
+        if (change) L.at = inRegion.length;
+      }
+      st.levels[region] = L;
+      Store.save();
+      return { box: e.b, levelChange: change, level: L.l };
+    },
+
+    masteredCount: function () {
+      var srs = Store.state.srs, n = 0;
+      for (var id in srs) if (srs[id].b >= 3) n++;
+      return n;
+    },
+
+    // Nearest well-known towns to a place, for orientation.
+    anchorsNear: function (place, k) {
+      var res = [];
+      for (var i = 0; i < PLACES.length; i++) {
+        var a = PLACES[i];
+        if (!a.a || a.id === place.id) continue;
+        var km = G.distanceKm(a.la, a.lo, place.la, place.lo);
+        if (km < 15) continue;
+        res.push({ p: a, km: km });
+      }
+      res.sort(function (x, y) { return x.km - y.km; });
+      return res.slice(0, k || 3).map(function (x) {
+        return { p: x.p, km: x.km, dir: G.compass(G.bearingDeg(x.p.la, x.p.lo, place.la, place.lo)) };
+      });
+    }
+  };
+
+  window.TTMEngine = Engine;
+})();

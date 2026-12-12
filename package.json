@@ -1,0 +1,17 @@
+{
+  "name": "tapthemap",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Personal practice site for the daily globe-tapping geography game.",
+  "scripts": {
+    "build:data": "node tools/build-data.js",
+    "test": "node tools/test.js",
+    "serve": "npx --yes http-server -p 8080 -c-1 ."
+  },
+  "devDependencies": {
+    "globe.gl": "2.46.2",
+    "topojson-client": "^3.1.0",
+    "world-atlas": "^2.0.2",
+    "world-countries": "^5.1.0"
+  }
+}
