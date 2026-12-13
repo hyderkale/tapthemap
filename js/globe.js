@@ -5,15 +5,21 @@
 (function () {
   'use strict';
   var G = window.TTMGeo;
+  // Whole-globe image, made from the same imagery as the tiles
+  // (tools/build-base.py), so areas still loading match what replaces them.
   // On file:// browsers block the .jpg as a WebGL texture, so index.html loads
-  // the same image as a data URL instead (assets/earth-blue-marble.js).
-  var TEXTURE = window.TTM_TEXTURE_DATA || 'assets/earth-blue-marble.jpg';
-  // Sharp imagery when zoomed in: NASA Blue Marble with sea-floor relief from
-  // NASA GIBS, as map tiles down to ~0.6 km per pixel (level 8). The single
-  // image above stays underneath: it shows while tiles load, fills the tile
-  // seam along 180°, and is what you see offline.
-  var TILES = 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/BlueMarble_ShadedRelief_Bathymetry/default/GoogleMapsCompatible_Level8/';
-  var TILE_MAX_LEVEL = 8;
+  // the same image as a data URL instead (assets/earth-base.js).
+  var TEXTURE = window.TTM_TEXTURE_DATA || 'assets/earth-base.jpg';
+  // Sharp imagery when zoomed in: Sentinel-2 cloudless 2024 from EOX, the same
+  // kind of imagery MapTap uses. Level 13 is about 19 m per pixel: rivers,
+  // cities and airports show. The image above stays underneath: it shows
+  // while tiles load, near the poles, and offline.
+  var TILES = 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2024_3857/default/g/';
+  var TILE_MAX_LEVEL = 13;
+  // The base image is as sharp as level 4, so tiles only start at level 5
+  // (closer than about one globe radius up). Saves ~80 downloads on open.
+  var TILE_MIN_LEVEL = 5;
+  function tileUrl(x, y, l) { return TILES + l + '/' + y + '/' + x + '.jpg'; }
   // Colour grade for all imagery: lift the dark navy ocean so islands, reefs
   // and shelves stand out, without washing out land and ice.
   var GRADE = 'diffuseColor.rgb = pow(diffuseColor.rgb, vec3(0.72)) * 1.08;';
@@ -21,7 +27,8 @@
   var globe, el, tapHandler = null, tappable = false;
   var countryFeatures = null, countryIndex = null;
   var bordersOn = false, bordersObj = null;
-  var glowOn = true, glowObj = null, glowAlt = 2.3;
+  var glowOn = true, glowObj = null, camAlt = 2.3;
+  var tileEngine = null;
   var down = null;
 
   function features() {
@@ -61,7 +68,6 @@
     tapHandler = onTap;
     globe = Globe({ rendererConfig: { antialias: true, alpha: true, preserveDrawingBuffer: false } })(el)
       .globeImageUrl(TEXTURE)
-      .globeTileEngineUrl(function (x, y, l) { return TILES + l + '/' + y + '/' + x + '.jpeg'; })
       .globeTileEngineMaxLevel(TILE_MAX_LEVEL)
       .backgroundColor('rgba(0,0,0,0)')
       .showAtmosphere(true)
@@ -85,7 +91,7 @@
       .polygonStrokeColor(function (f) { return f.__stroke; })
       .polygonAltitude(0.004)
       .polygonsTransitionDuration(0)
-      .onZoom(function (pov) { tuneControls(pov.altitude); glowAlt = pov.altitude; fadeGlow(); });
+      .onZoom(function (pov) { tuneControls(pov.altitude); camAlt = pov.altitude; fadeGlow(); });
 
     // Our own tap detection (works the same for mouse and touch): a short press that
     // barely moves, with a single pointer, is a tap; anything else is a drag or pinch.
@@ -111,7 +117,7 @@
     el.addEventListener('pointercancel', release, true);
 
     var c = globe.controls();
-    c.minDistance = 101.2;   // globe radius is 100: lets you zoom right down
+    c.minDistance = 100.3;   // globe radius is 100: about 20 km up, street-grid scale
     c.maxDistance = 600;
     c.enableDamping = true;
     c.dampingFactor = 0.12;
@@ -143,30 +149,45 @@
     m.needsUpdate = true;
   }
 
+  // How far below the tiles the base image sits, as a fraction of the radius.
+  // Tiles are drawn as flat facets that dip up to ~0.12% below the sphere
+  // when large (zoomed out), so the base must sit deeper than that or it pokes
+  // through as a grid of dark crosses. Zoomed in, the facets are tiny and the
+  // base must sit close, or it would look shifted (parallax) while tiles load.
+  function baseDepth(alt) { return Math.min(0.003, 0.4 * alt * alt); }
+
   // Each frame: colour-grade new tiles as they arrive, and keep the base image
   // visible just beneath the tiles (globe.gl hides it once tiles are on).
   function upkeep() {
     var base = globe.globeMaterial();
+    var alt = globe.pointOfView().altitude;
+    if (alt !== camAlt) { camAlt = alt; fadeGlow(); }
     globe.scene().traverse(function (o) {
       var m = o.material;
+      if (o.thresholds && !tileEngine) { tileEngine = o; sharpen(o); }
+      if (o === tileEngine) syncTiles();
       if (!o.isMesh || !m || Array.isArray(m)) return;
-      if (m === base && !o.visible) { o.visible = true; o.scale.setScalar(0.999); }
+      if (m === base) { o.visible = true; o.scale.setScalar(1 - baseDepth(camAlt)); }
       if (m === base && !glowObj && m.map && window.TTM_ISLANDS) glowObj = buildGlow(o);
       if (m.map && !m.__ttmGraded) grade(m);
-      if (m.map && !m.map.__ttmEdge && m.map.image && m.map.image.src) trimEdge(m.map);
     });
     requestAnimationFrame(upkeep);
   }
 
-  // NASA's easternmost tile at each level ends in a near-black band (1 px at
-  // level 5, doubling per level to 8 px at level 8, plus JPEG bleed), which shows
-  // as a dark line along 180°, right through Fiji, Tonga and Kiribati. Crop it off.
-  function trimEdge(tex) {
-    tex.__ttmEdge = true;
-    var m = /\/(\d+)\/(\d+)\/(\d+)\.jpeg$/.exec(tex.image.src);
-    if (!m) return;
-    var l = +m[1], x = +m[3];
-    if (l >= 5 && x === Math.pow(2, l) - 1) tex.repeat.x = 1 - (Math.pow(2, l - 5) + 2) / 256;
+  // globe.gl picks the tile level for 256 px tiles on a standard screen; one
+  // level finer keeps text-sized detail (rivers, airports) crisp on phones
+  // and high-density displays.
+  function sharpen(engine) {
+    engine.thresholds = engine.thresholds.map(function (t) { return t * 2; });
+  }
+
+  // Tiles on only when they'd be sharper than the base image (setting the
+  // engine's tileUrl makes it fetch what's in view straight away).
+  function syncTiles() {
+    var lvl = tileEngine.thresholds.findIndex(function (t) { return t && t <= camAlt; });
+    var on = lvl < 0 || lvl >= TILE_MIN_LEVEL;
+    tileEngine.visible = on;
+    if (on !== !!tileEngine.tileUrl) tileEngine.tileUrl = on ? tileUrl : null;
   }
 
   // ── Island glow: a soft pale halo around small remote islands, so they can
@@ -207,14 +228,14 @@
     mat.__ttmGraded = true;
     var obj = baseMesh.clone();
     obj.material = mat;
-    obj.scale.setScalar(1.0006);
+    obj.scale.setScalar(1.003);   // clear of the tiles' facets (see baseDepth)
     obj.renderOrder = 1;
     baseMesh.parent.add(obj);
     fadeGlowOn(obj);
     return obj;
   }
   function fadeGlowOn(obj) {
-    var t = Math.max(0, Math.min(1, (glowAlt - 0.4) / (1.4 - 0.4)));
+    var t = Math.max(0, Math.min(1, (camAlt - 0.4) / (1.4 - 0.4)));
     obj.material.opacity = t;
     obj.visible = glowOn && t > 0;
   }
@@ -334,7 +355,7 @@
 
   function zoomBy(f) {
     var pov = globe.pointOfView();
-    globe.pointOfView({ lat: pov.lat, lng: pov.lng, altitude: Math.min(5, Math.max(0.03, pov.altitude * f)) }, 300);
+    globe.pointOfView({ lat: pov.lat, lng: pov.lng, altitude: Math.min(5, Math.max(0.003, pov.altitude * f)) }, 300);
     tuneControls(pov.altitude * f);
   }
 

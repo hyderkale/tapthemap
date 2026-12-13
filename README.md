@@ -58,7 +58,7 @@ npm test             # scoring + share-parser checks
 
 ## Data
 
-`data/places.js` (about 2,200 places), `data/countries.js`, `data/islands.js` (small remote islands that get a glow) and `assets/earth-blue-marble.js` (the globe image as data, used only when the page is opened as a file) are generated:
+`data/places.js` (about 2,200 places), `data/countries.js`, `data/islands.js` (small remote islands that get a glow) and `assets/earth-base.js` (the globe image as data, used only when the page is opened as a file) are generated:
 
 ```sh
 npm install
@@ -74,8 +74,8 @@ npm run build:data
 - **Cities:** [Natural Earth](https://www.naturalearthdata.com/) populated places. The focus regions get deeper coverage.
 - **Borders and country detection:** Natural Earth 1:50m via [world-atlas](https://github.com/topojson/world-atlas).
 - **Country names and regions:** [world-countries](https://github.com/mledoze/countries).
-- **Imagery:** NASA Blue Marble with sea-floor relief, as zoomable map tiles from [NASA GIBS](https://www.earthdata.nasa.gov/engage/open-data-services-software/earthdata-developer-portal/gibs-api) (sharp to about 0.6 km per pixel). A single whole-globe image from [three-globe](https://github.com/vasturiano/three-globe)'s examples sits underneath while tiles load and when offline.
+- **Imagery:** [Sentinel-2 cloudless 2024](https://s2maps.eu) by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2024), licensed [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/), so this site must stay non-commercial. It is loaded as zoomable map tiles from EOX (about 10 m per pixel, so rivers, cities and airports show). `assets/earth-base.jpg` is the same imagery as one whole-globe picture, reprojected by `tools/build-base.py` (`python3 tools/build-base.py`, needs Pillow and numpy, then `npm run build:data`). It sits under the tiles while they load and is all you see offline. It is a derivative under the same licence.
 - **Island glow:** small islands at least 100 km from larger land, from Natural Earth 1:10m land and minor islands. Turn it off in Settings to match the real game's look.
-- **Globe rendering:** [globe.gl](https://github.com/vasturiano/globe.gl).
+- **Globe rendering:** [globe.gl](https://github.com/vasturiano/globe.gl), with small fixes to its map-tile engine (tiles across the date line, retrying failed tiles) applied by `tools/build-data.js`.
 
 TapTheMap is an independent practice tool and isn't affiliated with MapTap.
