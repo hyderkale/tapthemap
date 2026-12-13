@@ -88,8 +88,66 @@
     return weightedPick(avail, regionWeight);
   }
 
+  // ── Places from your real MapTap games (found by js/maptap.js) join the
+  // pool like any other place; rounds you lost points on go into review. ──
+  var C = window.TTM_COUNTRIES;
+  function nearestRegion(la, lo) {
+    var best = null, bestKm = Infinity;
+    for (var i = 0; i < PLACES.length; i++) {
+      var km = G.distanceKm(la, lo, PLACES[i].la, PLACES[i].lo);
+      if (km < bestKm) { bestKm = km; best = PLACES[i]; }
+    }
+    return best ? best.r : 'EUR';
+  }
+  function realId(date, i) { return 'mt-' + date + '-' + (i + 1); }
+  function fmtDay(date) {
+    var d = new Date(date + 'T12:00:00');
+    return isNaN(d) ? date : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  }
+  function realPlace(e, i) {
+    var id = realId(e.date, i);
+    if (byId[id]) return byId[id];
+    var p = e.places[i], Globe = window.TTMGlobe;
+    var pc = Globe && Globe.countryNear ? Globe.countryNear(p.la, p.lo, 25) : null;
+    var iso = pc && C.poly[pc] ? C.poly[pc].i : null;
+    var r = iso && C.iso[iso] ? G.regionAt(iso, C.iso[iso].r, p.la, p.lo) : null;
+    if (!r || !G.REGIONS[r]) r = nearestRegion(p.la, p.lo);
+    var s = e.scores ? e.scores[i] : null, mult = G.MULTIPLIERS[i];
+    var place = {
+      id: id, n: p.n, la: p.la, lo: p.lo, t: 'maptap', d: 1, r: r, pc: pc, pk: G.continentOf(r),
+      f: 'Round ' + (i + 1) + ' of your MapTap game on ' + fmtDay(e.date) +
+        (s !== null ? ': you scored ' + s + (mult > 1 ? ' at ×' + mult : '') : '') + '.'
+    };
+    byId[id] = place;
+    (byRegion[r] = byRegion[r] || []).push(place);
+    return place;
+  }
+
   var Engine = {
     PLACES: PLACES, byId: byId, byRegion: byRegion,
+    realId: realId,
+
+    // Register every logged day's places (safe to call repeatedly).
+    addRealPlaces: function () {
+      Store.state.real.forEach(function (e) {
+        if (e.places) e.places.forEach(function (p, i) { realPlace(e, i); });
+      });
+    },
+    // A day's places as practice places, in round order.
+    realPlaces: function (e) {
+      return e.places ? e.places.map(function (p, i) { return realPlace(e, i); }) : [];
+    },
+    // Rounds under the target go into review now, unless already scheduled.
+    queueRealMisses: function (e) {
+      if (!e.places || !e.scores) return 0;   // total only: no way to tell which rounds
+      var st = Store.state, now = Date.now(), n = 0;
+      e.places.forEach(function (p, i) {
+        var s = e.scores ? e.scores[i] : 0, id = realPlace(e, i).id;
+        if (s < TARGET && !st.srs[id]) { st.srs[id] = { b: 0, due: now, n: 0, best: 0, last: s }; n++; }
+      });
+      Store.save();
+      return n;
+    },
     TARGET: TARGET, MISS: MISS, MAX_LEVEL: MAX_LEVEL,
     level: level,
     regionWeight: regionWeight,

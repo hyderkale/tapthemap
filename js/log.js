@@ -56,6 +56,35 @@
     return scores.reduce(function (a, s, i) { return a + s * G.MULTIPLIERS[i]; }, 0);
   }
 
+  // ── The day's five places, from maptap.gg (js/maptap.js) ──
+  var Engine = window.TTMEngine, MapTap = window.TTMMapTap;
+  var tried = {}, opts = {}, backfilling = false;
+  function entryFor(date) { return Store.state.real.filter(function (e) { return e.date === date; })[0]; }
+  function short(n) { return n.split(',')[0]; }
+
+  // Look up a logged day's places once per visit; quietly gives up if
+  // maptap.gg is unreachable or the day isn't there.
+  function findPlaces(date, announce) {
+    var e = entryFor(date);
+    if (!e || e.places || e.noPlaces || tried[date] || date > isoDate(new Date())) return Promise.resolve();
+    tried[date] = true;
+    return MapTap.fetchDay(date).then(function (places) {
+      var cur = entryFor(date);
+      if (!cur || cur.places) return;
+      if (!places) {
+        if (places === null) Store.setRealPlaces(date, null);
+        if (announce) msg($('#log-msg').textContent + ' Couldn\'t find that day\'s places on maptap.gg.', true);
+        return;
+      }
+      Store.setRealPlaces(date, places);
+      Engine.addRealPlaces();
+      var queued = Engine.queueRealMisses(cur);
+      if (announce) msg($('#log-msg').textContent + ' Places: ' + places.map(function (p) { return short(p.n); }).join(', ') + '.' +
+        (queued ? ' ' + queued + ' added to your review queue.' : ''), true);
+      if (!$('#log').hidden) render();
+    });
+  }
+
   function render() {
     var real = Store.state.real.slice().reverse();
     var last7 = Store.state.real.slice(-7);
@@ -65,16 +94,35 @@
       '<div class="mini-kpis"><div><b>' + (avg7 ?? '–') + '</b><span>avg, last ' + last7.length + '</span></div>' +
       '<div><b>' + hits + '/' + real.length + '</b><span>days at 950+</span></div>' +
       '<div><b>' + Math.max.apply(null, real.map(function (e) { return e.total; })) + '</b><span>best</span></div></div>' : '';
+    var esc = window.TTMGame.esc;
     var rows = real.slice(0, 60).map(function (e) {
       var sc = e.scores ? e.scores.map(function (s, i) { return '<span class="sc ' + window.TTMGame.scoreClass(s) + '">' + s + '</span>' + (G.MULTIPLIERS[i] > 1 ? '<sub>×' + G.MULTIPLIERS[i] + '</sub>' : ''); }).join(' ') : '<span class="muted">total only</span>';
-      return '<tr><td>' + e.date + '</td><td>' + sc + '</td><td class="n"><b class="' + (e.total >= 950 ? 'good' : '') + '">' + e.total + '</b></td>' +
-        '<td><button class="icon-btn del" data-date="' + e.date + '" title="Delete">✕</button></td></tr>';
+      var pl = e.places ? '<tr class="places-row"><td colspan="4"><ol class="log-places">' + e.places.map(function (p, i) {
+        var s = e.scores ? e.scores[i] : null;
+        return '<li title="' + esc(p.n) + '"><span class="rn">R' + (i + 1) + '</span> ' + esc(short(p.n)) + (s !== null ? ' <span class="sc ' + window.TTMGame.scoreClass(s) + '">' + s + '</span>' : '') + '</li>';
+      }).join('') + '</ol><button class="btn practise" data-date="' + e.date + '">Practise these</button></td></tr>' : '';
+      return '<tr' + (pl ? ' class="has-places"' : '') + '><td>' + e.date + '</td><td>' + sc + '</td><td class="n"><b class="' + (e.total >= 950 ? 'good' : '') + '">' + e.total + '</b></td>' +
+        '<td><button class="icon-btn del" data-date="' + e.date + '" title="Delete" aria-label="Delete ' + e.date + '">✕</button></td></tr>' + pl;
     }).join('');
     $('#log-list').innerHTML = sumHtml + (rows ? '<table class="log-table"><thead><tr><th>Date</th><th>Rounds</th><th class="n">Total</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>' :
       '<p class="muted">No real scores yet. After today\'s MapTap, tap Share → Copy, then paste it above.</p>');
     Array.prototype.forEach.call(document.querySelectorAll('#log-list .del'), function (b) {
       b.onclick = function () { if (confirm('Delete the score for ' + b.dataset.date + '?')) { Store.removeReal(b.dataset.date); render(); } };
     });
+    Array.prototype.forEach.call(document.querySelectorAll('#log-list .practise'), function (b) {
+      b.onclick = function () {
+        var e = entryFor(b.dataset.date);
+        if (e && opts.onPractice) opts.onPractice(Engine.realPlaces(e).map(function (p) { return p.id; }));
+      };
+    });
+    // Fill in places for days logged before this existed, or while offline:
+    // one request at a time, newest first; each day is stored once found.
+    if (!backfilling) {
+      backfilling = true;
+      real.slice(0, 60).reduce(function (chain, e) {
+        return chain.then(function () { return findPlaces(e.date, false); });
+      }, Promise.resolve()).then(function () { backfilling = false; });
+    }
   }
 
   function msg(text, ok) {
@@ -83,7 +131,8 @@
     m.className = 'form-msg ' + (ok ? 'ok' : 'err');
   }
 
-  function init() {
+  function init(o) {
+    opts = o || {};
     $('#log-date').value = isoDate(new Date());
     $('#log-paste-btn').onclick = function () {
       try {
@@ -92,6 +141,7 @@
         var note = r.scores && weighted(r.scores) !== r.total ? ' (round scores didn\'t add up to the total, so the total was kept as shared)' : '';
         msg('Saved ' + r.date + ': ' + r.total + note + '.', true);
         $('#log-text').value = '';
+        findPlaces(r.date, true);
         render();
       } catch (e) { msg(e.message, false); }
     };
@@ -106,6 +156,7 @@
       msg('Saved ' + date + ': ' + total + '.', true);
       $('#log-total').value = '';
       document.querySelectorAll('.log-round').forEach(function (i) { i.value = ''; });
+      findPlaces(date, true);
       render();
     };
   }

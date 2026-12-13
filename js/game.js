@@ -12,7 +12,7 @@
 
   var TYPE_LABEL = {
     city: 'City', capital: 'Capital', island: 'Island', monument: 'Landmark', ancient_monument: 'Ancient site',
-    religious_site: 'Religious site', natural_wonder: 'Natural wonder', national_park: 'National park'
+    religious_site: 'Religious site', natural_wonder: 'Natural wonder', national_park: 'National park', maptap: 'From your MapTap game'
   };
 
   var S = null;          // current session

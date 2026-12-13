@@ -372,6 +372,7 @@
     zoomIn: function () { zoomBy(0.6); },
     zoomOut: function () { zoomBy(1.6); },
     countryAt: function (lat, lng) { features(); var hit = countryIndex.lookup(lat, lng); return hit ? hit.id : null; },
+    countryNear: function (lat, lng, km) { features(); var hit = countryIndex.lookupNear(lat, lng, km); return hit ? hit.id : null; },
     autoRotate: function (on) { var c = globe.controls(); c.autoRotate = !!on; c.autoRotateSpeed = 0.35; },
     pause: function () { globe.pauseAnimation(); },
     resume: function () { globe.resumeAnimation(); },

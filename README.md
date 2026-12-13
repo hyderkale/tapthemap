@@ -45,6 +45,8 @@ After each tap you see the distance, points, an arc to the answer, the target co
 
 **Log score:** paste the game's share text (`www.maptap.gg December 12 / 83🔥 95🎉 … / Final score: 845`), or type the score in. Flag and per-line formats work too.
 
+Once a day is logged, the site looks up that day's five places from MapTap's own daily data file (`maptap.gg/data/this_day_in_history/December13.js`, read as text, never run) and shows each round's place next to its score. Rounds under 95 go into your review queue, and **Practise these** replays the day's places. It only looks up days you have logged, so it can't show a game you haven't played. Older files without dated entries (before about autumn 2026) are skipped.
+
 All data stays in your browser's `localStorage`. Use **Settings → Export backup** to move it to another device.
 
 ## Running it

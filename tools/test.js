@@ -49,5 +49,31 @@ t('hidden-link header, previous year', () => {
 });
 t('missing final score throws', () => assert.throws(() => parse('www.maptap.gg December 12\n83 95', today)));
 
+console.log('MapTap day file');
+const MT = require('../js/maptap.js');
+// Shaped like maptap.gg's daily files (made-up content).
+const dayFile = (date, n) => 'cities = [\n' + Array.from({ length: n }, (_, i) => `    {
+        id: "${date}-place${i}",
+        title: "A title, with: colons",
+        name: "Place ${i}, Country",
+        orangeText: "It's \"quoted\" here.",
+        lat: ${-10.5 + i},
+        lng: ${100 + i * 3},
+        labelLat: 47,
+        labelLng: 30,
+        trivia: "Long text (p) with lat: 99 inside",
+        sources: ["https://example.org/a"]
+    }`).join(',\n') + '\n];\n\nreadOrder = [\n    { name: "Other", lat: 1, lng: 2 }\n];\n\narcPoints = [];\n';
+t('file name from date', () => assert.strictEqual(MT.fileFor('2026-12-03'), 'https://maptap.gg/data/this_day_in_history/December3.js'));
+t('five places in order', () => {
+  const r = MT.parseDay(dayFile('2026-12-13', 5), '2026-12-13');
+  assert.strictEqual(r.length, 5);
+  assert.deepStrictEqual(r[0], { n: 'Place 0, Country', la: -10.5, lo: 100 });
+  assert.deepStrictEqual(r[4], { n: 'Place 4, Country', la: -6.5, lo: 112 });
+});
+t('other year\'s file is ignored', () => assert.strictEqual(MT.parseDay(dayFile('2025-12-13', 5), '2026-12-13'), null));
+t('wrong count is ignored', () => assert.strictEqual(MT.parseDay(dayFile('2026-12-13', 4), '2026-12-13'), null));
+t('junk is ignored', () => assert.strictEqual(MT.parseDay('<html>Not found</html>', '2026-12-13'), null));
+
 if (failed) { console.log('\n' + failed + ' failed'); process.exit(1); }
 console.log('\nAll passed');

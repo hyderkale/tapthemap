@@ -34,6 +34,7 @@
 
   function renderHome() {
     var st = Store.state;
+    Engine.addRealPlaces();
     var real7 = st.real.slice(-7);
     var due = Engine.dueList().length;
     var stat = [];
@@ -122,7 +123,7 @@
     Globe.setBorders(!!Store.settings().borders);
     Globe.setGlow(!!Store.settings().islandGlow);
     $('#toggle-borders').classList.toggle('on', !!Store.settings().borders);
-    window.TTMLog.init();
+    window.TTMLog.init({ onPractice: function (ids) { play('srs', { seed: ids }); } });
     bind();
     show('home');
     document.body.classList.add('ready');

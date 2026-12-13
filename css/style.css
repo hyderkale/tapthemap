@@ -259,6 +259,11 @@ textarea { resize: vertical; min-height: 92px; }
 .mini-kpis b { display: block; font-size: 1.4rem; }
 .mini-kpis span { color: var(--muted); font-size: 0.78rem; }
 .log-table sub { color: var(--g2); font-size: 0.75rem; }
+.log-table tr.has-places td { border-bottom: 0; padding-bottom: 2px; }
+.places-row td { padding-top: 0; }
+.log-places { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 8px; padding: 0; list-style: none; color: var(--text); font-size: 0.85rem; }
+.log-places .rn { color: var(--muted); font-size: 0.75rem; }
+.places-row .practise { margin-bottom: 6px; }
 .switch { display: flex; align-items: center; gap: 10px; font-weight: 600; cursor: pointer; margin-top: 6px; }
 .switch input, .check input { width: 20px; height: 20px; accent-color: var(--accent); }
 .focus-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 14px; }

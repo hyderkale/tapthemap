@@ -15,12 +15,14 @@
       games: [],    // { id, t, m, ids, scores, total }
       srs: {},      // placeId -> { b, due, n, best, last }
       levels: {},   // region -> { l, at }
-      real: [],     // { date: 'YYYY-MM-DD', scores: [..], total }
+      real: [],     // { date: 'YYYY-MM-DD', scores: [..] or null, total, places?: [{ n, la, lo }] x5 }
       settings: { borders: false, islandGlow: true, confirmTap: false, focus: DEFAULT_FOCUS.slice() }
     };
   }
 
   function isObj(x) { return !!x && typeof x === 'object' && !Array.isArray(x); }
+  function isNum(x) { return typeof x === 'number' && isFinite(x); }
+  function isPlace(p) { return isObj(p) && typeof p.n === 'string' && isNum(p.la) && isNum(p.lo); }
   function sameKind(v, d) { return Array.isArray(d) ? Array.isArray(v) : isObj(d) ? isObj(v) : typeof v === typeof d; }
   // Repair saved data field by field, so one damaged part never bricks the app
   // and never costs the rest of the history.
@@ -30,7 +32,13 @@
     for (var s in def.settings) if (!sameKind(st.settings[s], def.settings[s])) st.settings[s] = def.settings[s];
     st.rounds = st.rounds.filter(isObj);
     st.games = st.games.filter(isObj);
-    st.real = st.real.filter(function (e) { return isObj(e) && Array.isArray(e.scores); });
+    st.real = st.real.filter(function (e) {
+      if (!isObj(e) || typeof e.date !== 'string' || typeof e.total !== 'number') return false;
+      if (!(Array.isArray(e.scores) && e.scores.length === 5 && e.scores.every(isNum))) e.scores = null;
+      if (!(Array.isArray(e.places) && e.places.length === 5 && e.places.every(isPlace))) delete e.places;
+      if (e.noPlaces !== true) delete e.noPlaces;
+      return true;
+    });
     return st;
   }
 
@@ -69,9 +77,22 @@
     addGame: function (g) { state.games.push(g); save(); },
 
     addReal: function (entry) {
-      state.real = state.real.filter(function (e) { return e.date !== entry.date; });
+      state.real = state.real.filter(function (e) {
+        if (e.date === entry.date && e.places && !entry.places) entry.places = e.places;
+        if (e.date === entry.date && e.noPlaces && !entry.places) entry.noPlaces = true;
+        return e.date !== entry.date;
+      });
       state.real.push(entry);
       state.real.sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+      save();
+    },
+    // The five places of a logged day's game, found by TTMMapTap.
+    // null = MapTap has no usable file for that day; don't ask again.
+    setRealPlaces: function (date, places) {
+      state.real.forEach(function (e) {
+        if (e.date !== date) return;
+        if (places) { e.places = places; delete e.noPlaces; } else e.noPlaces = true;
+      });
       save();
     },
     removeReal: function (date) {
