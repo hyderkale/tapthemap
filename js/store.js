@@ -20,11 +20,23 @@
     };
   }
 
+  function isObj(x) { return !!x && typeof x === 'object' && !Array.isArray(x); }
+  function sameKind(v, d) { return Array.isArray(d) ? Array.isArray(v) : isObj(d) ? isObj(v) : typeof v === typeof d; }
+  // Repair saved data field by field, so one damaged part never bricks the app
+  // and never costs the rest of the history.
+  function normalize(obj) {
+    var st = isObj(obj) ? obj : fresh(), def = fresh();
+    for (var k in def) if (!sameKind(st[k], def[k])) st[k] = def[k];
+    for (var s in def.settings) if (!sameKind(st.settings[s], def.settings[s])) st.settings[s] = def.settings[s];
+    st.rounds = st.rounds.filter(isObj);
+    st.games = st.games.filter(isObj);
+    st.real = st.real.filter(function (e) { return isObj(e) && Array.isArray(e.scores); });
+    return st;
+  }
+
   var state;
-  try { state = JSON.parse(localStorage.getItem(KEY)) || fresh(); } catch (e) { state = fresh(); }
-  var base = fresh();
-  for (var k in base) if (!(k in state)) state[k] = base[k];
-  for (var s in base.settings) if (!(s in state.settings)) state.settings[s] = base.settings[s];
+  try { state = JSON.parse(localStorage.getItem(KEY)); } catch (e) { state = null; }
+  state = normalize(state);
 
   var saveTimer = null;
   function save() {
@@ -71,8 +83,7 @@
     importJSON: function (text) {
       var obj = JSON.parse(text);
       if (!obj || !Array.isArray(obj.rounds) || !obj.settings) throw new Error('Not a TapTheMap backup file');
-      state = obj;
-      for (var k in base) if (!(k in state)) state[k] = base[k];
+      state = normalize(obj);
       save();
     },
     reset: function () { state = fresh(); save(); },

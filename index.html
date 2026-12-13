@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#060a14">
   <meta name="description" content="Personal geography practice: tap places on a globe, aim for 950+.">
   <title>TapTheMap</title>
@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-  <div id="globe" aria-label="Globe: drag to rotate, pinch or scroll to zoom, tap to guess"></div>
+  <div id="globe" role="application" aria-label="Globe: drag to rotate, pinch or scroll to zoom, tap to guess"></div>
 
   <!-- Home -->
   <section id="home" class="panel home" hidden>
@@ -76,12 +76,12 @@
           <div class="manual-grid">
             <label>Date <input type="date" id="log-date"></label>
             <label>Total <input type="number" id="log-total" min="-1000" max="1000" inputmode="numeric" placeholder="e.g. 921"></label>
-            <div class="rounds-in">Rounds (optional):
-              <input class="log-round" type="number" min="0" max="100" inputmode="numeric" aria-label="Round 1">
-              <input class="log-round" type="number" min="0" max="100" inputmode="numeric" aria-label="Round 2">
-              <input class="log-round" type="number" min="0" max="100" inputmode="numeric" aria-label="Round 3">
-              <input class="log-round" type="number" min="0" max="100" inputmode="numeric" aria-label="Round 4">
-              <input class="log-round" type="number" min="0" max="100" inputmode="numeric" aria-label="Round 5">
+            <div class="rounds-in"><span class="rounds-lbl">Rounds (optional):</span>
+              <input class="log-round" type="number" min="0" max="100" inputmode="numeric" aria-label="Round 1" placeholder="R1">
+              <input class="log-round" type="number" min="0" max="100" inputmode="numeric" aria-label="Round 2" placeholder="R2">
+              <input class="log-round" type="number" min="0" max="100" inputmode="numeric" aria-label="Round 3" placeholder="R3">
+              <input class="log-round" type="number" min="0" max="100" inputmode="numeric" aria-label="Round 4" placeholder="R4">
+              <input class="log-round" type="number" min="0" max="100" inputmode="numeric" aria-label="Round 5" placeholder="R5">
             </div>
           </div>
           <button id="log-manual-btn" class="btn">Save</button>
@@ -142,6 +142,7 @@
   <script src="js/geo.js"></script>
   <script src="js/store.js"></script>
   <script src="js/engine.js"></script>
+  <script>if (location.protocol === 'file:') document.write('<script src="assets/earth-blue-marble.js"><\/script>');</script>
   <script src="js/globe.js"></script>
   <script src="js/game.js"></script>
   <script src="js/log.js"></script>

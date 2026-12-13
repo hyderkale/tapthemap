@@ -183,7 +183,14 @@
         res.push({ p: a, km: km });
       }
       res.sort(function (x, y) { return x.km - y.km; });
-      return res.slice(0, k || 3).map(function (x) {
+      // Skip a city within 60 km of one already chosen: its label would
+      // overlap on the globe and it adds no new direction to the hint.
+      var picked = [];
+      for (var j = 0; j < res.length && picked.length < (k || 3); j++) {
+        var c = res[j].p;
+        if (picked.every(function (x) { return G.distanceKm(x.p.la, x.p.lo, c.la, c.lo) >= 60; })) picked.push(res[j]);
+      }
+      return picked.map(function (x) {
         return { p: x.p, km: x.km, dir: G.compass(G.bearingDeg(x.p.la, x.p.lo, place.la, place.lo)) };
       });
     }

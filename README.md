@@ -49,7 +49,7 @@ All data stays in your browser's `localStorage`. Use **Settings → Export backu
 
 ## Running it
 
-It's a static site with no build step. Any static host works, GitHub Pages included.
+It's a static site with no build step. Any static host works, GitHub Pages included. You can also just open `index.html` in a browser.
 
 ```sh
 npm run serve        # http://localhost:8080
@@ -58,7 +58,7 @@ npm test             # scoring + share-parser checks
 
 ## Data
 
-`data/places.js` (about 2,200 places) and `data/countries.js` are generated:
+`data/places.js` (about 2,200 places), `data/countries.js` and `assets/earth-blue-marble.js` (the globe image as data, used only when the page is opened as a file) are generated:
 
 ```sh
 npm install

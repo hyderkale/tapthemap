@@ -43,7 +43,7 @@ button, select, input, textarea { font: inherit; color: inherit; }
 [hidden] { display: none !important; }
 .muted { color: var(--muted); }
 .small { font-size: 0.85rem; }
-kbd { font-size: 0.7em; opacity: 0.65; border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; margin-left: 6px; }
+kbd { font-size: 0.75rem; opacity: 0.65; border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; margin-left: 6px; }
 code { background: var(--card-2); padding: 1px 5px; border-radius: 5px; font-size: 0.9em; }
 
 #globe { position: fixed; inset: 0; touch-action: none; }
@@ -97,7 +97,7 @@ code { background: var(--card-2); padding: 1px 5px; border-radius: 5px; font-siz
 .home-stats { margin: 0 0 14px; color: var(--muted); font-size: 0.92rem; min-height: 1.2em; }
 .home-stats b { color: var(--text); }
 .home-stats .sep { margin: 0 8px; opacity: 0.5; }
-.modes { display: grid; gap: 10px; }
+.modes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .mode-card {
   text-align: left; display: flex; flex-direction: column; gap: 4px; padding: 15px 16px;
   border-radius: var(--radius); border: 1px solid var(--line); background: rgba(18, 24, 38, 0.92); cursor: pointer;
@@ -123,8 +123,10 @@ code { background: var(--card-2); padding: 1px 5px; border-radius: 5px; font-siz
 #hud { position: fixed; top: 0; left: 0; right: 0; padding: calc(10px + var(--safe-t)) 12px 0; pointer-events: none; z-index: 4; }
 .hud-top { display: flex; align-items: center; gap: 10px; }
 .hud-top > * { pointer-events: auto; }
-.round-info { flex: 1; text-align: center; font-weight: 600; color: var(--muted); font-size: 0.95rem; text-shadow: 0 1px 4px #000; }
+.round-info { flex: 0 1 auto; margin: 0 auto; text-align: center; font-weight: 600; color: var(--muted); font-size: 0.95rem; text-shadow: 0 1px 4px #000; }
 .round-info .mult { color: var(--g2); margin-left: 4px; }
+/* A soft backing keeps the HUD readable over snow, desert and cloud */
+.round-info:not(:empty), .total:not(:empty) { background: rgba(5, 9, 18, 0.55); border-radius: 999px; padding: 3px 10px; }
 .total { min-width: 44px; text-align: right; font-weight: 800; font-size: 1.25rem; text-shadow: 0 1px 4px #000; }
 .total small { font-size: 0.62em; color: var(--muted); font-weight: 600; }
 #prompt {
@@ -229,8 +231,8 @@ th.n, td.n { text-align: right; font-variant-numeric: tabular-nums; white-space:
 .bar .target { position: absolute; left: 95%; top: -3px; bottom: -3px; width: 2px; background: #e9eef7; border-radius: 1px; }
 .barval { display: inline-block; width: 30px; text-align: right; font-variant-numeric: tabular-nums; }
 .star { color: var(--g2); }
-.two-col { display: grid; gap: 14px; }
-@media (min-width: 820px) { .two-col { grid-template-columns: 1fr 1fr; } .two-col .card { margin-bottom: 0; } }
+.two-col { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+@media (min-width: 820px) { .two-col { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .two-col .card { margin-bottom: 0; } }
 .miss-list { list-style: none; padding: 0; margin: 0 0 12px; font-size: 0.9rem; }
 .miss-list li { padding: 5px 0; border-bottom: 1px solid var(--line); }
 @media (max-width: 640px) {
@@ -245,18 +247,18 @@ textarea, input[type=number], input[type=date] {
 }
 textarea { resize: vertical; min-height: 92px; }
 .manual { margin-top: 14px; }
-.manual summary { cursor: pointer; color: var(--muted); }
+.manual summary { cursor: pointer; color: var(--muted); padding: 8px 0; }
 .manual-grid { display: grid; gap: 4px; margin-top: 10px; }
-.rounds-in { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; color: var(--muted); font-size: 0.85rem; }
-.rounds-in { grid-template-columns: 1fr; }
-.rounds-in input { margin: 0; }
-@media (min-width: 520px) { .rounds-in { grid-template-columns: auto repeat(5, 1fr); align-items: center; } }
+.rounds-in { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; color: var(--muted); font-size: 0.85rem; }
+.rounds-in .rounds-lbl { grid-column: 1 / -1; }
+.rounds-in input { margin: 0; padding: 10px 6px; text-align: center; }
+@media (min-width: 520px) { .rounds-in { grid-template-columns: auto repeat(5, minmax(0, 1fr)); align-items: center; } .rounds-in .rounds-lbl { grid-column: auto; } }
 .form-msg { min-height: 1.2em; font-size: 0.9rem; margin: 10px 0 0; }
 .form-msg.ok { color: var(--g4); } .form-msg.err { color: #ff9a9a; }
 .mini-kpis { display: flex; gap: 22px; margin-bottom: 10px; }
 .mini-kpis b { display: block; font-size: 1.4rem; }
 .mini-kpis span { color: var(--muted); font-size: 0.78rem; }
-.log-table sub { color: var(--g2); font-size: 0.65em; }
+.log-table sub { color: var(--g2); font-size: 0.75rem; }
 .switch { display: flex; align-items: center; gap: 10px; font-weight: 600; cursor: pointer; margin-top: 6px; }
 .switch input, .check input { width: 20px; height: 20px; accent-color: var(--accent); }
 .focus-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 14px; }
@@ -269,7 +271,12 @@ body.playing #nav { display: none; }
 /* While a result is showing, slide the globe clear of the result sheet. */
 #globe { transition: transform .5s ease; }
 body.revealing #globe { transform: translateY(-24vh); }
-@media (min-width: 900px) { body.revealing #globe { transform: translateX(-220px); } }
+/* Wide screens: the globe canvas overhangs both sides by 220px, so sliding it
+   left for the result card never exposes its edge. */
+@media (min-width: 900px) {
+  #globe { left: -220px; right: -220px; }
+  body.revealing #globe { transform: translateX(-220px); }
+}
 
 /* Region list (stacks cleanly on phones) */
 .region-list { display: grid; gap: 2px; }
@@ -293,4 +300,45 @@ body.revealing #prompt { display: none; }
   .refs { font-size: 0.85rem; padding: 6px 10px; }
   .srs { margin: 4px 0 8px; }
   body.revealing #globe { transform: translateY(-20vh); }
+}
+
+/* Sup in the scoring formula stays readable */
+.about sup { font-size: 0.75rem; }
+
+/* Wide tables scroll inside their card instead of stretching the page */
+.table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+th.n { white-space: normal; }
+@media (max-width: 420px) {
+  .ctry-table .c-rounds { display: none; }
+  .ctry-table th, .ctry-table td { padding-left: 4px; padding-right: 4px; }
+}
+
+/* The Next button stays in view however long the result card is */
+#next { position: sticky; bottom: 0; box-shadow: 0 22px 0 8px rgb(10, 15, 28), 0 -14px 14px -4px rgba(10, 15, 28, 0.95); }
+
+/* Phones, portrait: lift the zoom buttons above the result card */
+@media (max-width: 899px) {
+  body.revealing #zoomctl { top: calc(64px + var(--safe-t)); transform: none; }
+}
+
+/* Phones held sideways: the result card becomes a side panel */
+@media (max-width: 899px) and (orientation: landscape) and (max-height: 500px) {
+  .sheet { left: auto; top: 0; right: 0; bottom: 0; width: min(380px, 50vw); max-height: none;
+           border-radius: 18px 0 0 18px; border-left: 1px solid var(--line); border-top: 0;
+           padding: calc(12px + var(--safe-t)) calc(16px + env(safe-area-inset-right, 0px)) calc(12px + var(--safe-b)) 16px; }
+  body.revealing #globe { transform: translateX(calc(-0.5 * min(380px, 50vw))); }
+  body.revealing #zoomctl { top: 50%; transform: translateY(-50%); right: auto; left: calc(12px + env(safe-area-inset-left, 0px)); }
+  body.revealing #hud { right: min(380px, 50vw); }
+}
+
+/* Touch screens: 44px targets, 16px form text (stops iOS zooming on focus) */
+button, select, input, textarea, summary, label { touch-action: manipulation; }
+@media (pointer: coarse) {
+  .btn.tiny { min-height: 44px; padding: 6px 14px; }
+  .switch, .check { min-height: 44px; }
+  .manual summary { padding: 12px 0; }
+  input, select, textarea { font-size: 16px; }
+  textarea, input[type=number], input[type=date] { min-height: 44px; }
+  .drill-row select { min-height: 44px; }
+  kbd { display: none; }
 }

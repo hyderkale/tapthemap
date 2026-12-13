@@ -5,7 +5,9 @@
 (function () {
   'use strict';
   var G = window.TTMGeo;
-  var TEXTURE = 'assets/earth-blue-marble.jpg';
+  // On file:// browsers block the .jpg as a WebGL texture, so index.html loads
+  // the same image as a data URL instead (assets/earth-blue-marble.js).
+  var TEXTURE = window.TTM_TEXTURE_DATA || 'assets/earth-blue-marble.jpg';
 
   var globe, el, tapHandler = null, tappable = false;
   var countryFeatures = null, countryIndex = null;
@@ -158,6 +160,7 @@
 
   // ── Round visuals ──
   function clearMarks() {
+    revealing = false;
     globe.htmlElementsData([]).arcsData([]).ringsData([]).polygonsData([]);
   }
 
@@ -190,6 +193,27 @@
     var mid = midpoint(o.tap.lat, o.tap.lng, o.target.lat, o.target.lng);
     var alt = Math.min(2.6, Math.max(0.35, o.km / 3200 + 0.25));
     globe.pointOfView({ lat: mid[0], lng: mid[1], altitude: alt }, 1100);
+    revealing = true;
+    if (!declutterRaf) declutterRaf = requestAnimationFrame(declutter);
+  }
+
+  // Hide a reference city's name (its dot stays) wherever it would cover a pin,
+  // a dot or an earlier name. Runs each frame while labels are on the globe,
+  // because the camera keeps moving them; stops when the reveal is cleared.
+  var declutterRaf = null, revealing = false;
+  function hits(a, b) { return a.left < b.right + 2 && a.right > b.left - 2 && a.top < b.bottom + 2 && a.bottom > b.top - 2; }
+  function declutter() {
+    if (!revealing) { declutterRaf = null; return; }
+    var labels = el.querySelectorAll('.ref-label');
+    var taken = [];
+    el.querySelectorAll('.pin, .ref-label .dot').forEach(function (n) { taken.push(n.getBoundingClientRect()); });
+    labels.forEach(function (l) {
+      var t = l.querySelector('.txt'), r = t.getBoundingClientRect();
+      var clash = taken.some(function (x) { return hits(r, x); });
+      t.style.visibility = clash ? 'hidden' : '';
+      if (!clash) taken.push(r);
+    });
+    declutterRaf = requestAnimationFrame(declutter);
   }
 
   function midpoint(lat1, lng1, lat2, lng2) {

@@ -152,10 +152,10 @@
         cr: rs.filter(function (r) { return r.tier === 'country'; }).length / rs.length };
     }).sort(function (a, b) { return a.avg - b.avg; }).slice(0, 12);
     if (!rows.length) return '<div class="empty">Countries appear here once you\'ve seen them twice.</div>';
-    return '<table class="ctry-table"><thead><tr><th>Country / territory</th><th class="n">Rounds</th><th class="n">Avg</th><th class="n">Median off</th><th class="n">Right country</th></tr></thead><tbody>' +
+    return '<div class="table-scroll" tabindex="0" role="region" aria-label="Weakest countries table"><table class="ctry-table"><thead><tr><th>Country / territory</th><th class="n c-rounds">Rounds</th><th class="n">Avg</th><th class="n">Median off</th><th class="n">Right country</th></tr></thead><tbody>' +
       rows.map(function (x) {
-        return '<tr><td>' + esc(C.iso[x.k] ? C.iso[x.k].n : x.k) + '</td><td class="n">' + x.n + '</td><td class="n"><span class="sc ' + window.TTMGame.scoreClass(x.avg) + '">' + Math.round(x.avg) + '</span></td><td class="n">' + num(x.km) + ' km</td><td class="n">' + pct(x.cr) + '</td></tr>';
-      }).join('') + '</tbody></table>';
+        return '<tr><td>' + esc(C.iso[x.k] ? C.iso[x.k].n : x.k) + '</td><td class="n c-rounds">' + x.n + '</td><td class="n"><span class="sc ' + window.TTMGame.scoreClass(x.avg) + '">' + Math.round(x.avg) + '</span></td><td class="n">' + num(x.km) + ' km</td><td class="n">' + pct(x.cr) + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
   }
 
   function missesList() {

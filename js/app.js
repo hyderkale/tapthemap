@@ -44,7 +44,7 @@
     $('#srs-sub').textContent = due ? due + ' place' + (due === 1 ? '' : 's') + ' due, plus new ones from your weak spots.' : 'Nothing due yet; you\'ll get fresh places from your weak spots.';
 
     var focus = Store.settings().focus;
-    var opts = '<option value="FOCUS">★ All my focus regions</option>' + G.REGION_ORDER.map(function (r) {
+    var opts = '<option value="FOCUS">★ My focus regions</option>' + G.REGION_ORDER.map(function (r) {
       var s = Store.regionStats(r, 25);
       return '<option value="' + r + '">' + (focus.indexOf(r) >= 0 ? '★ ' : '') + esc(G.REGIONS[r].name) + (s.n ? ' (' + Math.round(s.avg) + ' avg)' : '') + '</option>';
     }).join('');
