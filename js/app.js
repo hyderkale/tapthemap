@@ -56,6 +56,7 @@
   function renderSettings() {
     var s = Store.settings();
     $('#set-borders').checked = !!s.borders;
+    $('#set-glow').checked = !!s.islandGlow;
     $('#set-confirm').checked = !!s.confirmTap;
     $('#focus-list').innerHTML = G.REGION_ORDER.map(function (r) {
       return '<label class="check"><input type="checkbox" value="' + r + '"' + (s.focus.indexOf(r) >= 0 ? ' checked' : '') + '> ' + esc(G.REGIONS[r].name) +
@@ -84,6 +85,7 @@
       Globe.setBorders(on);
       $('#toggle-borders').classList.toggle('on', on);
     };
+    $('#set-glow').onchange = function (e) { Store.setSetting('islandGlow', e.target.checked); Globe.setGlow(e.target.checked); };
     $('#set-borders').onchange = function (e) {
       Store.setSetting('borders', e.target.checked); Globe.setBorders(e.target.checked);
       $('#toggle-borders').classList.toggle('on', e.target.checked);
@@ -100,7 +102,7 @@
     $('#import-file').onchange = function (e) {
       var f = e.target.files[0]; if (!f) return;
       f.text().then(function (t) {
-        try { Store.importJSON(t); alert('Backup restored.'); renderSettings(); Globe.setBorders(Store.settings().borders); }
+        try { Store.importJSON(t); alert('Backup restored.'); renderSettings(); Globe.setBorders(Store.settings().borders); Globe.setGlow(Store.settings().islandGlow); }
         catch (err) { alert('Could not import: ' + err.message); }
       });
       e.target.value = '';
@@ -118,6 +120,7 @@
     if (!webgl) { $('#nogl').hidden = false; return; }
     Globe.init($('#globe'), Game.onTap);
     Globe.setBorders(!!Store.settings().borders);
+    Globe.setGlow(!!Store.settings().islandGlow);
     $('#toggle-borders').classList.toggle('on', !!Store.settings().borders);
     window.TTMLog.init();
     bind();

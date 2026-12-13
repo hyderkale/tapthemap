@@ -8,10 +8,20 @@
   // On file:// browsers block the .jpg as a WebGL texture, so index.html loads
   // the same image as a data URL instead (assets/earth-blue-marble.js).
   var TEXTURE = window.TTM_TEXTURE_DATA || 'assets/earth-blue-marble.jpg';
+  // Sharp imagery when zoomed in: NASA Blue Marble with sea-floor relief from
+  // NASA GIBS, as map tiles down to ~0.6 km per pixel (level 8). The single
+  // image above stays underneath: it shows while tiles load, fills the tile
+  // seam along 180°, and is what you see offline.
+  var TILES = 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/BlueMarble_ShadedRelief_Bathymetry/default/GoogleMapsCompatible_Level8/';
+  var TILE_MAX_LEVEL = 8;
+  // Colour grade for all imagery: lift the dark navy ocean so islands, reefs
+  // and shelves stand out, without washing out land and ice.
+  var GRADE = 'diffuseColor.rgb = pow(diffuseColor.rgb, vec3(0.72)) * 1.08;';
 
   var globe, el, tapHandler = null, tappable = false;
   var countryFeatures = null, countryIndex = null;
-  var baseImage = null, bordersCanvas = null, bordersOn = false;
+  var bordersOn = false, bordersObj = null;
+  var glowOn = true, glowObj = null, glowAlt = 2.3;
   var down = null;
 
   function features() {
@@ -51,6 +61,8 @@
     tapHandler = onTap;
     globe = Globe({ rendererConfig: { antialias: true, alpha: true, preserveDrawingBuffer: false } })(el)
       .globeImageUrl(TEXTURE)
+      .globeTileEngineUrl(function (x, y, l) { return TILES + l + '/' + y + '/' + x + '.jpeg'; })
+      .globeTileEngineMaxLevel(TILE_MAX_LEVEL)
       .backgroundColor('rgba(0,0,0,0)')
       .showAtmosphere(true)
       .atmosphereColor('#79b4ff')
@@ -73,7 +85,7 @@
       .polygonStrokeColor(function (f) { return f.__stroke; })
       .polygonAltitude(0.004)
       .polygonsTransitionDuration(0)
-      .onZoom(function (pov) { tuneControls(pov.altitude); });
+      .onZoom(function (pov) { tuneControls(pov.altitude); glowAlt = pov.altitude; fadeGlow(); });
 
     // Our own tap detection (works the same for mouse and touch): a short press that
     // barely moves, with a single pointer, is a tap; anything else is a drag or pinch.
@@ -106,56 +118,145 @@
     globe.pointOfView({ lat: 15, lng: 20, altitude: 2.3 });
     tuneControls(2.3);
 
+    // Even, white light so the imagery shows its real colours (the default grey
+    // ambient plus a single sun left most of the globe at ~60% brightness).
+    var lights = globe.lights();
+    lights[0].color.set(0xffffff); lights[0].intensity = Math.PI * 0.85;
+    lights[1].intensity = Math.PI * 0.3;
+    var gm = globe.globeMaterial();
+    gm.specular.set(0x000000); gm.shininess = 0;
+    requestAnimationFrame(upkeep);
+
     resize();
     window.addEventListener('resize', resize);
     features();
     return globe;
   }
 
+  function grade(m) {
+    m.__ttmGraded = true;
+    m.onBeforeCompile = function (sh) {
+      sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>',
+        '#include <map_fragment>\n#ifdef USE_MAP\n' + GRADE + '\n#endif');
+    };
+    m.customProgramCacheKey = function () { return 'ttm-grade'; };
+    m.needsUpdate = true;
+  }
+
+  // Each frame: colour-grade new tiles as they arrive, and keep the base image
+  // visible just beneath the tiles (globe.gl hides it once tiles are on).
+  function upkeep() {
+    var base = globe.globeMaterial();
+    globe.scene().traverse(function (o) {
+      var m = o.material;
+      if (!o.isMesh || !m || Array.isArray(m)) return;
+      if (m === base && !o.visible) { o.visible = true; o.scale.setScalar(0.999); }
+      if (m === base && !glowObj && m.map && window.TTM_ISLANDS) glowObj = buildGlow(o);
+      if (m.map && !m.__ttmGraded) grade(m);
+      if (m.map && !m.map.__ttmEdge && m.map.image && m.map.image.src) trimEdge(m.map);
+    });
+    requestAnimationFrame(upkeep);
+  }
+
+  // NASA's easternmost tile at each level ends in a near-black band (1 px at
+  // level 5, doubling per level to 8 px at level 8, plus JPEG bleed), which shows
+  // as a dark line along 180°, right through Fiji, Tonga and Kiribati. Crop it off.
+  function trimEdge(tex) {
+    tex.__ttmEdge = true;
+    var m = /\/(\d+)\/(\d+)\/(\d+)\.jpeg$/.exec(tex.image.src);
+    if (!m) return;
+    var l = +m[1], x = +m[3];
+    if (l >= 5 && x === Math.pow(2, l) - 1) tex.repeat.x = 1 - (Math.pow(2, l - 5) + 2) / 256;
+  }
+
+  // ── Island glow: a soft pale halo around small remote islands, so they can
+  // be found with the whole globe in view. Drawn once onto a transparent copy
+  // of the globe sphere just above the imagery; fades out as you zoom in,
+  // where the islands themselves are visible. ──
+  function buildGlow(baseMesh) {
+    var W = 4096, H = 2048, pxDeg = W / 360;
+    var cv = document.createElement('canvas');
+    cv.width = W; cv.height = H;
+    var ctx = cv.getContext('2d');
+    window.TTM_ISLANDS.forEach(function (d) {
+      var lat = d[0], lng = d[1], core = Math.max(2.5, d[2] / 111.32 * pxDeg + 1.5), glow = core + 1.3 * pxDeg;
+      var sx = 1 / Math.max(0.2, Math.cos(lat * Math.PI / 180));
+      var y = (90 - lat) / 180 * H, x = (lng + 180) / 360 * W;
+      [x, x - W, x + W].forEach(function (cx) {
+        if (cx < -glow * sx || cx > W + glow * sx) return;
+        ctx.save();
+        ctx.translate(cx, y); ctx.scale(sx, 1);
+        var g = ctx.createRadialGradient(0, 0, 0, 0, 0, glow);
+        g.addColorStop(0, 'rgba(230, 252, 255, 0.9)');
+        g.addColorStop(core / glow, 'rgba(185, 240, 255, 0.5)');
+        g.addColorStop(Math.min(0.99, core / glow + 0.3), 'rgba(150, 225, 255, 0.12)');
+        g.addColorStop(1, 'rgba(150, 225, 255, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.arc(0, 0, glow, 0, 2 * Math.PI); ctx.fill();
+        ctx.restore();
+      });
+    });
+    var base = baseMesh.material;
+    var tex = new base.map.constructor(cv);
+    tex.colorSpace = base.map.colorSpace;
+    tex.anisotropy = 4;
+    tex.premultiplyAlpha = true;   // keeps filtered edges from darkening
+    tex.needsUpdate = true;
+    var mat = new base.constructor({ map: tex, transparent: true, premultipliedAlpha: true, depthWrite: false, shininess: 0 });
+    mat.specular.set(0x000000);
+    mat.__ttmGraded = true;
+    var obj = baseMesh.clone();
+    obj.material = mat;
+    obj.scale.setScalar(1.0006);
+    obj.renderOrder = 1;
+    baseMesh.parent.add(obj);
+    fadeGlowOn(obj);
+    return obj;
+  }
+  function fadeGlowOn(obj) {
+    var t = Math.max(0, Math.min(1, (glowAlt - 0.4) / (1.4 - 0.4)));
+    obj.material.opacity = t;
+    obj.visible = glowOn && t > 0;
+  }
+  function fadeGlow() { if (glowObj) fadeGlowOn(glowObj); }
+  function setGlow(on) { glowOn = !!on; fadeGlow(); }
+
   function resize() {
     if (!globe) return;
     globe.width(el.clientWidth).height(el.clientHeight);
   }
 
-  // ── Borders: draw country lines onto a copy of the satellite texture ──
-  function waitForTexture(cb, tries) {
-    tries = tries || 0;
-    var mat = globe.globeMaterial();
-    if (mat && mat.map && mat.map.image && mat.map.image.width) return cb(mat);
-    if (tries > 200) return;
-    setTimeout(function () { waitForTexture(cb, tries + 1); }, 50);
-  }
-
-  function buildBordersCanvas(img) {
-    var W = img.width, H = img.height;
-    var cv = document.createElement('canvas');
-    cv.width = W; cv.height = H;
-    var ctx = cv.getContext('2d');
-    ctx.drawImage(img, 0, 0, W, H);
+  // ── Borders: country and coast lines as one line mesh over the globe ──
+  // (1,600 separate paths would be too many draw calls on a phone). The three.js
+  // classes come from globe.gl's own graticule lines, as the bundle doesn't export them.
+  function buildBorders() {
+    var grat = null;
+    globe.scene().traverse(function (o) { if (!grat && o.isLineSegments) grat = o; });
+    if (!grat) return null;
     var mesh = topojson.mesh(window.TTM_TOPO, window.TTM_TOPO.objects.countries);
-    ctx.strokeStyle = 'rgba(255, 244, 200, 0.85)';
-    ctx.lineWidth = Math.max(1, W / 2600);
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
+    var pos = [];
     mesh.coordinates.forEach(function (line) {
-      for (var i = 0; i < line.length; i++) {
-        var x = (line[i][0] + 180) / 360 * W, y = (90 - line[i][1]) / 180 * H;
-        if (i === 0 || Math.abs(line[i][0] - line[i - 1][0]) > 180) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
+      for (var i = 1; i < line.length; i++) {
+        var a = globe.getCoords(line[i - 1][1], line[i - 1][0], 0.0012), b = globe.getCoords(line[i][1], line[i][0], 0.0012);
+        pos.push(a.x, a.y, a.z, b.x, b.y, b.z);
       }
     });
-    ctx.stroke();
-    return cv;
+    // Walk up to the plain BufferGeometry class (the graticule's own subclass needs arguments).
+    var P = Object.getPrototypeOf(grat.geometry);
+    while (Object.getPrototypeOf(P) && Object.getPrototypeOf(P).setAttribute) P = Object.getPrototypeOf(P);
+    var geo = new P.constructor();
+    var Attr = grat.geometry.attributes.position.constructor;
+    geo.setAttribute('position', new Attr(new Float32Array(pos), 3));
+    var mat = new grat.material.constructor({ color: 0xfff4c8, transparent: true, opacity: 0.7 });
+    var obj = new grat.constructor(geo, mat);
+    globe.scene().add(obj);
+    return obj;
   }
 
   function setBorders(on) {
     bordersOn = !!on;
-    waitForTexture(function (mat) {
-      if (!baseImage) baseImage = mat.map.image;
-      if (bordersOn && !bordersCanvas) bordersCanvas = buildBordersCanvas(baseImage);
-      mat.map.image = bordersOn ? bordersCanvas : baseImage;
-      mat.map.needsUpdate = true;
-    });
+    if (bordersOn && !bordersObj) bordersObj = buildBorders();
+    if (bordersObj) bordersObj.visible = bordersOn;
   }
 
   // ── Round visuals ──
@@ -242,6 +343,7 @@
     resize: resize,
     setTappable: function (v) { tappable = !!v; el.classList.toggle('tappable', tappable); },
     setBorders: setBorders,
+    setGlow: setGlow,
     clear: clearMarks,
     showPending: showPending,
     reveal: reveal,

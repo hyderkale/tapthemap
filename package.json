@@ -4,7 +4,7 @@
   "private": true,
   "description": "Personal practice site for the daily globe-tapping geography game.",
   "scripts": {
-    "build:data": "node tools/build-data.js",
+    "build:data": "node tools/build-data.js && node tools/build-islands.js",
     "test": "node tools/test.js",
     "serve": "npx --yes http-server -p 8080 -c-1 ."
   },

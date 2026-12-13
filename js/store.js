@@ -16,7 +16,7 @@
       srs: {},      // placeId -> { b, due, n, best, last }
       levels: {},   // region -> { l, at }
       real: [],     // { date: 'YYYY-MM-DD', scores: [..], total }
-      settings: { borders: false, confirmTap: false, focus: DEFAULT_FOCUS.slice() }
+      settings: { borders: false, islandGlow: true, confirmTap: false, focus: DEFAULT_FOCUS.slice() }
     };
   }
 

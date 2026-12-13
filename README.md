@@ -58,12 +58,15 @@ npm test             # scoring + share-parser checks
 
 ## Data
 
-`data/places.js` (about 2,200 places), `data/countries.js` and `assets/earth-blue-marble.js` (the globe image as data, used only when the page is opened as a file) are generated:
+`data/places.js` (about 2,200 places), `data/countries.js`, `data/islands.js` (small remote islands that get a glow) and `assets/earth-blue-marble.js` (the globe image as data, used only when the page is opened as a file) are generated:
 
 ```sh
 npm install
 curl -L -o tools/ne_10m_populated_places_simple.geojson \
   https://cdn.jsdelivr.net/gh/nvkelso/natural-earth-vector@master/geojson/ne_10m_populated_places_simple.geojson
+for f in ne_10m_land ne_10m_minor_islands; do
+  curl -L -o tools/$f.geojson https://cdn.jsdelivr.net/gh/nvkelso/natural-earth-vector@master/geojson/$f.geojson
+done
 npm run build:data
 ```
 
@@ -71,7 +74,8 @@ npm run build:data
 - **Cities:** [Natural Earth](https://www.naturalearthdata.com/) populated places. The focus regions get deeper coverage.
 - **Borders and country detection:** Natural Earth 1:50m via [world-atlas](https://github.com/topojson/world-atlas).
 - **Country names and regions:** [world-countries](https://github.com/mledoze/countries).
-- **Imagery:** NASA Blue Marble, via [three-globe](https://github.com/vasturiano/three-globe)'s example texture.
+- **Imagery:** NASA Blue Marble with sea-floor relief, as zoomable map tiles from [NASA GIBS](https://www.earthdata.nasa.gov/engage/open-data-services-software/earthdata-developer-portal/gibs-api) (sharp to about 0.6 km per pixel). A single whole-globe image from [three-globe](https://github.com/vasturiano/three-globe)'s examples sits underneath while tiles load and when offline.
+- **Island glow:** small islands at least 100 km from larger land, from Natural Earth 1:10m land and minor islands. Turn it off in Settings to match the real game's look.
 - **Globe rendering:** [globe.gl](https://github.com/vasturiano/globe.gl).
 
 TapTheMap is an independent practice tool and isn't affiliated with MapTap.
