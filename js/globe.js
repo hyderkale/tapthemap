@@ -39,6 +39,17 @@
     return countryFeatures;
   }
 
+  // Provinces / states (data/regions.js), indexed on first use. See TTMGeo.Regions.
+  var regions = null;
+  function R() {
+    if (!regions && window.TTM_REGIONS) {
+      regions = new G.Regions(topojson.feature(window.TTM_REGIONS, window.TTM_REGIONS.objects.r).features);
+    }
+    return regions;
+  }
+  function regionAt(iso, lat, lng, nearKm) { return R() ? R().at(iso, lat, lng, nearKm) : null; }
+  function placeRegion(iso, name, lat, lng) { return R() ? R().forPlace(iso, name, lat, lng) : null; }
+
   function el_(tag, cls, html) {
     var e = document.createElement(tag);
     if (cls) e.className = cls;
@@ -89,7 +100,7 @@
       .polygonCapColor(function (f) { return f.__cap; })
       .polygonSideColor(function () { return 'rgba(0,0,0,0)'; })
       .polygonStrokeColor(function (f) { return f.__stroke; })
-      .polygonAltitude(0.004)
+      .polygonAltitude(function (f) { return f.__alt || 0.004; })
       .polygonsTransitionDuration(0)
       .onZoom(function (pov) { tuneControls(pov.altitude); camAlt = pov.altitude; fadeGlow(); });
 
@@ -291,7 +302,11 @@
   }
 
   /*
-   * reveal({ tap:{lat,lng}, target:{lat,lng}, tapCountryId, targetCountryId, refs:[{lat,lng,label}], km })
+   * reveal({ tap:{lat,lng}, target:{lat,lng}, tapCountryId, targetCountryId, targetRegion, tapRegion,
+   *          refs:[{lat,lng,label}], km })
+   * targetRegion / tapRegion come from regionAt(). As in MapTap, the target's
+   * province is outlined in gold inside its country; a different province you
+   * tapped in the same country is outlined in red.
    */
   function reveal(o) {
     var marks = [{ kind: 'tap', lat: o.tap.lat, lng: o.tap.lng }, { kind: 'target', lat: o.target.lat, lng: o.target.lng }];
@@ -308,6 +323,13 @@
     if (o.tapCountryId && o.tapCountryId !== o.targetCountryId) {
       var ff = find(o.tapCountryId);
       if (ff) polys.push(Object.assign({}, ff, { __cap: 'rgba(255,107,107,0.12)', __stroke: 'rgba(255,107,107,0.9)' }));
+    }
+    // Provinces sit a hair above the country so their outline doesn't z-fight its cap.
+    if (o.tapRegion && (!o.targetRegion || o.tapRegion.n !== o.targetRegion.n)) {
+      polys.push(Object.assign({}, o.tapRegion.feature, { __cap: 'rgba(255,107,107,0.08)', __stroke: 'rgba(255,107,107,0.85)', __alt: 0.0055 }));
+    }
+    if (o.targetRegion) {
+      polys.push(Object.assign({}, o.targetRegion.feature, { __cap: 'rgba(255,215,0,0.12)', __stroke: 'rgba(255,215,0,0.95)', __alt: 0.006 }));
     }
     globe.polygonsData(polys);
 
@@ -372,6 +394,8 @@
     zoomIn: function () { zoomBy(0.6); },
     zoomOut: function () { zoomBy(1.6); },
     countryAt: function (lat, lng) { features(); var hit = countryIndex.lookup(lat, lng); return hit ? hit.id : null; },
+    regionAt: regionAt,
+    placeRegion: placeRegion,
     countryNear: function (lat, lng, km) { features(); var hit = countryIndex.lookupNear(lat, lng, km); return hit ? hit.id : null; },
     autoRotate: function (on) { var c = globe.controls(); c.autoRotate = !!on; c.autoRotateSpeed = 0.35; },
     pause: function () { globe.pauseAnimation(); },

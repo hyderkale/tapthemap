@@ -20,6 +20,8 @@
     var real7 = st.real.slice(-7);
     var games10 = st.games.slice(-10);
     var countryRight = last100.filter(function (r) { return r.tier === 'country'; });
+    // Rounds in a country MapTap outlines provinces for, where the country was right.
+    var provRounds = countryRight.filter(function (r) { return r.pv && r.tpv; });
     var tiles = [
       { label: 'Real MapTap, last ' + (real7.length || 7), value: real7.length ? num(Store.mean(real7.map(function (e) { return e.total; }))) : '–',
         sub: real7.length ? real7.filter(function (e) { return e.total >= GOAL; }).length + ' of ' + real7.length + ' at 950+' : 'Log scores on the Log tab' },
@@ -27,7 +29,8 @@
         sub: games10.length ? 'last ' + games10.length + ' games' : 'No games yet' },
       { label: 'Rounds scoring 95+', value: pct(last100.length ? last100.filter(function (r) { return r.s >= 95; }).length / last100.length : null),
         sub: 'last ' + last100.length + ' rounds · need ~all for 950' },
-      { label: 'Right country', value: pct(last100.length ? countryRight.length / last100.length : null), sub: 'last ' + last100.length + ' rounds' },
+      { label: 'Right country', value: pct(last100.length ? countryRight.length / last100.length : null),
+        sub: 'last ' + last100.length + ' rounds' + (provRounds.length ? ' · ' + pct(provRounds.filter(function (r) { return r.tpv === r.pv; }).length / provRounds.length) + ' right province/state' : '') },
       { label: 'Off by, when country is right', value: countryRight.length ? num(Store.median(countryRight.map(function (r) { return r.km; }))) + ' km' : '–',
         sub: 'median · 250 km ≈ 95 pts' },
       { label: 'Places mastered', value: num(Engine.masteredCount()), sub: 'of ' + Object.keys(st.srs).length + ' seen · ' + Engine.dueList().length + ' due now' }

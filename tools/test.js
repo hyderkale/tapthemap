@@ -75,5 +75,59 @@ t('other year\'s file is ignored', () => assert.strictEqual(MT.parseDay(dayFile(
 t('wrong count is ignored', () => assert.strictEqual(MT.parseDay(dayFile('2026-12-13', 4), '2026-12-13'), null));
 t('junk is ignored', () => assert.strictEqual(MT.parseDay('<html>Not found</html>', '2026-12-13'), null));
 
+console.log('Provinces and states');
+{
+  const vm = require('vm');
+  const ctx = { window: {} };
+  vm.runInNewContext(require('fs').readFileSync(require('path').join(__dirname, '..', 'data', 'regions.js'), 'utf8'), ctx);
+  const topo = ctx.window.TTM_REGIONS;
+  const RG = new G.Regions(require('topojson-client').feature(topo, topo.objects.r).features);
+  // Real towns, including MapTap's own daily-game names.
+  const cases = [
+    ['CN', 'Chengdu, China', 30.66, 104.06, 'Sichuan'],
+    ['CN', 'Kaifeng, Henan Province, China', 34.80, 114.31, 'Henan'],
+    ['CN', 'Jingdezhen, Jiangxi, China', 29.27, 117.18, 'Jiangxi'],
+    ['CN', 'Sanya, Hainan, China', 18.25, 109.51, 'Hainan'],
+    ['CN', 'Lhasa, China', 29.65, 91.11, 'Tibet'],
+    ['CN', 'Beijing, China', 39.90, 116.40, 'Beijing'],
+    ['CN', 'Tianjin, China', 39.13, 117.20, 'Tianjin'],
+    ['RU', 'Yakutsk, Russia', 62.03, 129.73, 'Sakha (Yakutia)'],
+    ['RU', 'Vladivostok, Russia', 43.12, 131.89, 'Primorsky Krai'],
+    ['RU', 'Anadyr, Russia', 64.73, 177.51, 'Chukotka Autonomous Okrug'],
+    ['RU', 'Kaliningrad, Russia', 54.71, 20.51, 'Kaliningrad Oblast'],
+    ['RU', 'Moscow, Russia', 55.75, 37.62, 'Moscow'],
+    ['RU', 'Nizhny Novgorod, Russia', 56.33, 44.0, 'Nizhny Novgorod Oblast'],
+    ['IN', 'Agra, India', 27.18, 78.01, 'Uttar Pradesh'],
+    ['IN', 'Kochi, India', 9.97, 76.24, 'Kerala'],
+    ['ID', 'Surabaya, Java, Indonesia', -7.25, 112.75, 'Java'],
+    ['ID', 'Ternate, Maluku Islands, Indonesia', 0.79, 127.38, 'Maluku'],
+    ['ID', 'Sorong, Papua, Indonesia', -0.88, 131.25, 'Papua'],
+    ['ID', 'Denpasar, Indonesia', -8.65, 115.22, 'Bali'],
+    ['GB', 'Plymouth, England', 50.37, -4.14, 'England'],
+    ['GB', 'Edinburgh, Scotland', 55.95, -3.19, 'Scotland'],
+    ['US', 'Point Reyes, California', 38.07, -122.88, 'California'],
+    ['US', 'Honolulu, Hawaii', 21.31, -157.86, 'Hawaii'],
+    ['CA', 'Vancouver, British Columbia, Canada', 49.28, -123.12, 'British Columbia'],
+    ['CA', 'Halifax, Canada', 44.65, -63.57, 'Nova Scotia'],
+    ['MX', 'Tijuana, Baja California, Mexico', 32.51, -117.04, 'Baja California'],
+    ['MX', 'Mexico City, Mexico', 19.43, -99.13, 'Mexico City'],
+    ['BR', 'Salvador, Brazil', -12.97, -38.50, 'Bahia'],
+    ['AR', 'Ushuaia, Argentina', -54.80, -68.30, 'Tierra del Fuego'],
+    ['AR', 'Viedma, Río Negro, Argentina', -40.81, -62.99, 'Río Negro'],
+    ['AU', 'Port Hedland, Western Australia, Australia', -20.31, 118.60, 'Western Australia'],
+    ['AU', 'Hobart, Australia', -42.88, 147.33, 'Tasmania'],
+    ['US', 'Springfield, Texas', 39.80, -89.65, 'Illinois'],   // a wrong name far away loses to the coordinates
+  ];
+  for (const [iso, name, la, lo, want] of cases) {
+    t(name + ' → ' + want, () => { const r = RG.forPlace(iso, name, la, lo); assert.strictEqual(r && r.n, want); });
+  }
+  t('no provinces outside the eleven countries', () => assert.strictEqual(RG.forPlace('FR', 'Lyon, France', 45.76, 4.84), null));
+  t('every province has a name and a country', () => {
+    const fs = require('topojson-client').feature(topo, topo.objects.r).features;
+    assert.ok(fs.length > 300);
+    fs.forEach(f => assert.ok(f.properties.n && /^[A-Z]{2}$/.test(f.properties.c)));
+  });
+}
+
 if (failed) { console.log('\n' + failed + ' failed'); process.exit(1); }
 console.log('\nAll passed');

@@ -22,6 +22,11 @@
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   function scoreClass(s) { return s >= 95 ? 'g4' : s >= 85 ? 'g3' : s >= 70 ? 'g2' : 'g1'; }
 
+  // What MapTap calls the subdivision it outlines, per country.
+  var REGION_WORD = { US: 'state', MX: 'state', BR: 'state', AU: 'state', IN: 'state', CA: 'province', CN: 'province',
+    AR: 'province', RU: 'region', ID: 'island group', GB: 'nation' };
+  function isoOf(place) { return place.cc || (place.pc && C.poly[place.pc] ? C.poly[place.pc].i : null); }
+
   function tapContinent(polyId, lat, lng) {
     if (!polyId) return null;
     var meta = C.poly[polyId];
@@ -110,13 +115,18 @@
     });
     var mult = S.mode === 'daily' ? G.MULTIPLIERS[S.idx] : 1;
     S.total += res.score * mult;
+    // Province / state, for the countries MapTap outlines them in.
+    var iso = isoOf(place);
+    var tReg = Globe.placeRegion(iso, place.n, place.la, place.lo);
+    var pReg = tReg && tapC && C.poly[tapC] && C.poly[tapC].i === iso ? Globe.regionAt(iso, lat, lng, 5) : null;
     var round = {
       t: Date.now(), id: place.id, m: S.mode, g: S.gameId, km: Math.round(km), s: res.score, ds: res.distanceScore,
       tier: res.tier, tc: tapC, r: place.r, d: place.d, lat: +lat.toFixed(3), lng: +lng.toFixed(3)
     };
+    if (tReg) { round.pv = tReg.n; round.tpv = pReg ? pReg.n : null; }
     Store.addRound(round);
     var rec = Engine.record(place, res.score);
-    S.results.push({ place: place, s: res.score, km: km, mult: mult, tier: res.tier, tc: tapC });
+    S.results.push({ place: place, s: res.score, km: km, mult: mult, tier: res.tier, tc: tapC, pv: tReg && tReg.n, tpv: pReg && pReg.n });
 
     // In a review session, a miss comes back a few places later (once).
     if (S.mode === 'srs' && res.score < Engine.MISS && !S.reinserted[place.id]) {
@@ -127,16 +137,23 @@
     var anchors = Engine.anchorsNear(place, 3);
     Globe.reveal({
       tap: { lat: lat, lng: lng }, target: { lat: place.la, lng: place.lo }, km: km,
-      tapCountryId: tapC, targetCountryId: place.pc,
+      tapCountryId: tapC, targetCountryId: place.pc, targetRegion: tReg, tapRegion: pReg,
       refs: anchors.map(function (a) { return { lat: a.p.la, lng: a.p.lo, label: a.p.n.split(',')[0] }; })
     });
     renderHUD();
-    showResult(place, res, km, mult, tapC, anchors, rec);
+    showResult(place, res, km, mult, tapC, anchors, rec, tReg, pReg);
   }
 
-  function showResult(place, res, km, mult, tapC, anchors, rec) {
+  function showResult(place, res, km, mult, tapC, anchors, rec, tReg, pReg) {
     var tierHtml;
-    if (res.tier === 'country') tierHtml = '<span class="chip ok">✓ Right country</span>';
+    var word = tReg ? REGION_WORD[tReg.c] || 'province' : '';
+    if (res.tier === 'country') {
+      tierHtml = '<span class="chip ok">✓ Right country</span>';
+      if (tReg && pReg) {
+        tierHtml += pReg.n === tReg.n ? '<span class="chip ok">✓ Right ' + esc(word) + '</span>' :
+          '<span class="chip bad">✗ You tapped ' + esc(pReg.n) + '</span>';
+      }
+    }
     else if (!tapC) tierHtml = '<span class="chip bad">✗ In the sea</span>';
     else {
       var tn = C.poly[tapC] ? C.poly[tapC].n : 'another country';
@@ -160,6 +177,8 @@
       '<div class="res-meta"><div class="km">' + (km < 5 ? 'Spot on!' : esc(G.fmtKm(km)) + ' off') + '</div>' + multHtml + boost + '</div></div>' +
       '<div class="chips">' + tierHtml + '</div>' +
       '<h3>' + esc(place.n) + ' <span class="tag">' + esc(TYPE_LABEL[place.t] || '') + ' · ' + esc(G.REGIONS[place.r].name) + '</span></h3>' +
+      (tReg ? '<p class="prov"><span class="prov-key" aria-hidden="true"></span>In <b>' + esc(tReg.n) + '</b>' +
+        (C.iso[tReg.c] ? ', ' + esc(C.iso[tReg.c].n) : '') + ' <span class="muted">(' + esc(word) + ' in gold)</span></p>' : '') +
       '<p class="fact">' + esc(place.f || '') + '</p>' +
       (refs ? '<div class="refs"><div class="refs-h">It is…</div><ul>' + refs + '</ul></div>' : '') +
       lvl + '<p class="srs">' + esc(srsNote) + '</p>' +
@@ -211,7 +230,8 @@
     }
     html += '<table class="sum-table"><thead><tr><th>#</th><th>Place</th><th class="n">km</th><th class="n">Pts</th>' + (S.mode === 'daily' ? '<th class="n">×</th>' : '') + '</tr></thead><tbody>';
     r.forEach(function (x, i) {
-      html += '<tr><td>' + (i + 1) + '</td><td>' + esc(x.place.n) + (x.tier === 'country' ? '' : ' <span class="miss-c">✗ country</span>') + '</td><td class="n">' + Math.round(x.km).toLocaleString('en-US') + '</td><td class="n"><span class="sc ' + scoreClass(x.s) + '">' + x.s + '</span></td>' + (S.mode === 'daily' ? '<td class="n">' + x.mult + '</td>' : '') + '</tr>';
+      html += '<tr><td>' + (i + 1) + '</td><td>' + esc(x.place.n) + (x.tier !== 'country' ? ' <span class="miss-c">✗ country</span>' :
+        x.tpv && x.tpv !== x.pv ? ' <span class="miss-c">✗ ' + esc(REGION_WORD[isoOf(x.place)] || 'province') + '</span>' : '') + '</td><td class="n">' + Math.round(x.km).toLocaleString('en-US') + '</td><td class="n"><span class="sc ' + scoreClass(x.s) + '">' + x.s + '</span></td>' + (S.mode === 'daily' ? '<td class="n">' + x.mult + '</td>' : '') + '</tr>';
     });
     html += '</tbody></table>';
     var misses = r.filter(function (x) { return x.s < Engine.TARGET; }).map(function (x) { return x.place.id; });

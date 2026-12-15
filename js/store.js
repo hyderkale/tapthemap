@@ -11,7 +11,7 @@
   function fresh() {
     return {
       v: 1,
-      rounds: [],   // { t, id, m, g, km, s, ds, tier, tc, r, d, lat, lng }
+      rounds: [],   // { t, id, m, g, km, s, ds, tier, tc, r, d, lat, lng, pv?, tpv? } (pv/tpv: target and tapped province)
       games: [],    // { id, t, m, ids, scores, total }
       srs: {},      // placeId -> { b, due, n, best, last }
       levels: {},   // region -> { l, at }

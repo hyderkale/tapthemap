@@ -175,18 +175,32 @@
     }
     return inside;
   }
+  function itemContains(it, lat, lng) {
+    for (var p = 0; p < it.parts.length; p++) {
+      var b = it.parts[p].bbox;
+      if (lat < b[1] || lat > b[3]) continue;
+      if (lng >= b[0] && lng <= b[2] && ringsContain(it.parts[p].rings, lng, lat)) return true;
+      if (b[2] > 180 && lng < 0 && lng + 360 >= b[0] && lng + 360 <= b[2] &&
+          ringsContain(it.parts[p].rings, lng + 360, lat)) return true;
+    }
+    return false;
+  }
   CountryIndex.prototype.lookup = function (lat, lng) {
-    for (var i = 0; i < this.items.length; i++) {
-      var it = this.items[i];
-      for (var p = 0; p < it.parts.length; p++) {
-        var b = it.parts[p].bbox;
-        if (lat < b[1] || lat > b[3]) continue;
-        if (lng >= b[0] && lng <= b[2] && ringsContain(it.parts[p].rings, lng, lat)) return it;
-        if (b[2] > 180 && lng < 0 && lng + 360 >= b[0] && lng + 360 <= b[2] &&
-            ringsContain(it.parts[p].rings, lng + 360, lat)) return it;
+    for (var i = 0; i < this.items.length; i++) if (itemContains(this.items[i], lat, lng)) return this.items[i];
+    return null;
+  };
+  // Whether one item holds the point or lies within maxKm of it.
+  CountryIndex.prototype.containsNear = function (id, lat, lng, maxKm) {
+    var it = this.byId(id);
+    if (!it) return false;
+    if (itemContains(it, lat, lng)) return true;
+    for (var km = 3; km <= maxKm; km += 4) {
+      for (var b = 0; b < 360; b += 30) {
+        var q = destination(lat, lng, km, b);
+        if (itemContains(it, q[0], q[1])) return true;
       }
     }
-    return null;
+    return false;
   };
   // Like lookup, but if the point is just offshore (coarse coastline) probe nearby.
   CountryIndex.prototype.lookupNear = function (lat, lng, maxKm) {
@@ -206,6 +220,52 @@
     return null;
   };
 
+  // ── Provinces / states for the countries MapTap outlines them in ──
+  // features: GeoJSON features with properties { c: ISO2, n: name }.
+  function Regions(features) {
+    var byC = {};
+    for (var i = 0; i < features.length; i++) {
+      var c = features[i].properties.c;
+      (byC[c] = byC[c] || []).push(features[i]);
+    }
+    this.idx = {};
+    for (var k in byC) this.idx[k] = new CountryIndex(byC[k], function (f) { return f.properties.n; });
+  }
+  function regionResult(iso, it) { return it ? { n: it.id, c: iso, feature: it.feature } : null; }
+  // The province holding the point. `nearKm` lets a coastal point that the
+  // simplified coastline leaves just offshore still find one.
+  Regions.prototype.at = function (iso, lat, lng, nearKm) {
+    var ix = iso && this.idx[iso];
+    if (!ix) return null;
+    return regionResult(iso, nearKm ? ix.lookupNear(lat, lng, nearKm) : ix.lookup(lat, lng));
+  };
+  function foldName(s) {
+    return String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/\s+(province|state|oblast|krai|islands)$/, '').trim();
+  }
+  // A province the place's own name declares ("Kaifeng, Henan Province, China",
+  // "Surabaya, Java, Indonesia"), provided it lies within 60 km of the point so a
+  // same-named place elsewhere can't misfire.
+  Regions.prototype.named = function (iso, name, lat, lng) {
+    var ix = iso && this.idx[iso];
+    if (!ix || !name) return null;
+    var parts = String(name).split(',').slice(1);
+    for (var i = 0; i < parts.length; i++) {
+      var want = foldName(parts[i]);
+      if (!want) continue;
+      for (var j = 0; j < ix.items.length; j++) {
+        var it = ix.items[j];
+        if (foldName(it.id) === want && ix.containsNear(it.id, lat, lng, 60)) return regionResult(iso, it);
+      }
+    }
+    return null;
+  };
+  // As MapTap does: a declared province wins (simplified outlines put some border
+  // towns on the wrong side); otherwise the one at the point, or within 20 km.
+  Regions.prototype.forPlace = function (iso, name, lat, lng) {
+    return this.named(iso, name, lat, lng) || this.at(iso, lat, lng, 20);
+  };
+
   function fmtKm(km) {
     if (km < 1) return '<1 km';
     if (km < 10) return km.toFixed(1) + ' km';
@@ -216,7 +276,7 @@
     SCORING: SCORING, MULTIPLIERS: MULTIPLIERS, REGIONS: REGIONS, REGION_ORDER: REGION_ORDER,
     baseRegionFromSub: baseRegionFromSub, regionAt: regionAt, continentOf: continentOf,
     distanceKm: distanceKm, bearingDeg: bearingDeg, compass: compass, destination: destination,
-    distanceScore: distanceScore, roundScore: roundScore, CountryIndex: CountryIndex, fmtKm: fmtKm
+    distanceScore: distanceScore, roundScore: roundScore, CountryIndex: CountryIndex, Regions: Regions, fmtKm: fmtKm
   };
   root.TTMGeo = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
