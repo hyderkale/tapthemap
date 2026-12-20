@@ -291,10 +291,263 @@
     if (bordersObj) bordersObj.visible = bordersOn;
   }
 
+  // ── Reveal outlines ──
+  // globe.gl draws polygon strokes as 1-pixel WebGL lines, which vanish on
+  // desert, snow and busy imagery. These are wide screen-space ribbons instead:
+  // a bright line over a soft dark halo, a fixed number of pixels wide at any
+  // zoom, drawn over the imagery (no depth test; the far side of the globe is
+  // cut off in the shader). One mesh per outline and pass, built once per
+  // reveal and disposed on clear.
+  var OUTLINE_VS = [
+    'attribute vec3 prev;',
+    'attribute vec3 next;',
+    'attribute float side;',
+    'uniform vec2 uRes;',
+    'uniform float uHalf;',
+    'uniform float uRadius;',
+    'varying float vDist;',
+    'varying float vVis;',
+    'vec2 scr(vec4 c) { return c.xy / c.w * uRes * 0.5; }',
+    'void main() {',
+    '  vec4 w = modelMatrix * vec4(position, 1.0);',
+    // Above the horizon seen from the camera, i.e. on the near side of the globe.
+    '  vVis = dot(normalize(w.xyz), cameraPosition) - uRadius;',
+    '  mat4 m = projectionMatrix * modelViewMatrix;',
+    '  vec4 c = m * vec4(position, 1.0);',
+    '  vec2 s = scr(c), a = s - scr(m * vec4(prev, 1.0)), b = scr(m * vec4(next, 1.0)) - s;',
+    '  float la = length(a), lb = length(b);',
+    '  a = la > 1e-4 ? a / la : (lb > 1e-4 ? b / lb : vec2(1.0, 0.0));',
+    '  b = lb > 1e-4 ? b / lb : a;',
+    '  vec2 t = a + b;',
+    '  t = length(t) > 1e-4 ? normalize(t) : a;',
+    '  vec2 n = vec2(-t.y, t.x);',
+    // Mitred join, capped at 2x so sharp corners do not spike.
+    '  float k = 1.0 / max(dot(n, vec2(-a.y, a.x)), 0.5);',
+    '  c.xy += n * side * uHalf * k / (uRes * 0.5) * c.w;',
+    '  vDist = side * uHalf;',
+    '  gl_Position = c;',
+    '}'
+  ].join('\n');
+  var OUTLINE_FS = [
+    'uniform vec3 uColor;',
+    'uniform float uOpacity;',
+    'uniform float uHalf;',
+    'uniform float uSoft;',
+    'varying float vDist;',
+    'varying float vVis;',
+    'void main() {',
+    '  if (vVis < 0.0) discard;',
+    '  float a = 1.0 - smoothstep(uHalf - uSoft, uHalf, abs(vDist));',
+    '  gl_FragColor = vec4(uColor, uOpacity * a);',
+    '}'
+  ].join('\n');
+
+  var FILL_VS = [
+    'uniform float uRadius;',
+    'varying float vVis;',
+    'void main() {',
+    '  vVis = dot(normalize((modelMatrix * vec4(position, 1.0)).xyz), cameraPosition) - uRadius;',
+    '  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);',
+    '}'
+  ].join('\n');
+  var FILL_FS = [
+    'uniform vec3 uColor;',
+    'uniform float uOpacity;',
+    'varying float vVis;',
+    'void main() {',
+    '  if (vVis < 0.0) discard;',
+    '  gl_FragColor = vec4(uColor, uOpacity);',
+    '}'
+  ].join('\n');
+
+  // Outline styles. Widths are CSS pixels at the reveal zoom; the halo is the
+  // dark band under the line that makes it read on pale ground.
+  var OUTLINE = {
+    country: { color: '#4be3a2', width: 4, halo: 9, order: 1 },
+    wrongCountry: { color: '#ff6b6b', width: 3.5, halo: 8.5, order: 1 },
+    region: { color: '#ffd400', width: 3, halo: 8, order: 2 },
+    wrongRegion: { color: '#ff6b6b', width: 2.6, halo: 7.5, order: 2 }
+  };
+  var OUTLINE_ALT = 0.0008;   // about 5 km up: on the ground, as far as the eye can tell
+  var outlineObjs = [], fillMats = [], outlineKitCache = null;
+
+  // three.js constructors, taken from objects globe.gl already made (its bundle
+  // doesn't export THREE): Mesh from the globe, ShaderMaterial from the atmosphere.
+  function outlineKit() {
+    if (outlineKitCache) return outlineKitCache;
+    var mesh = null, shader = null, base = globe.globeMaterial();
+    globe.scene().traverse(function (o) {
+      if (!mesh && o.isMesh && o.material === base) mesh = o;
+      if (!shader && o.material && o.material.isShaderMaterial && !o.material.isRawShaderMaterial) shader = o.material;
+    });
+    if (!mesh) return null;
+    var P = Object.getPrototypeOf(mesh.geometry);
+    while (Object.getPrototypeOf(P) && Object.getPrototypeOf(P).setAttribute) P = Object.getPrototypeOf(P);
+    var A = Object.getPrototypeOf(mesh.geometry.attributes.position);
+    while (Object.getPrototypeOf(A) && Object.getPrototypeOf(A).setXYZ) A = Object.getPrototypeOf(A);
+    outlineKitCache = {
+      Mesh: mesh.constructor, Geometry: P.constructor, Attr: A.constructor,
+      // Without a ShaderMaterial in the scene, any material will do: its shaders are replaced.
+      Material: shader ? shader.constructor : base.constructor
+    };
+    return outlineKitCache;
+  }
+
+  // The rings of a Polygon / MultiPolygon, outer rings and holes alike, as
+  // [lng, lat] polylines. Cuts along the 180° meridian (Russia, Fiji) are not
+  // borders, so a ring is split there into open lines.
+  function outlineLines(geom) {
+    var polys = geom.type === 'Polygon' ? [geom.coordinates] : geom.type === 'MultiPolygon' ? geom.coordinates : [];
+    var lines = [];
+    polys.forEach(function (poly) {
+      poly.forEach(function (ring) {
+        var n = ring.length;
+        if (n > 1 && ring[0][0] === ring[n - 1][0] && ring[0][1] === ring[n - 1][1]) n--;
+        if (n < 2) return;
+        var seam = function (i) { var a = ring[i], b = ring[(i + 1) % n]; return Math.abs(a[0]) > 179.99 && Math.abs(b[0]) > 179.99; };
+        var start = -1;
+        for (var i = 0; i < n; i++) if (seam(i)) { start = i; break; }
+        if (start < 0) { lines.push({ pts: ring.slice(0, n), closed: true }); return; }
+        // Walk once round from just after a seam edge, starting a new line at each seam.
+        var cur = [];
+        for (var j = 1; j <= n; j++) {
+          var idx = (start + j) % n;
+          cur.push(ring[idx]);
+          if (seam(idx)) { if (cur.length > 1) lines.push({ pts: cur, closed: false }); cur = []; }
+        }
+        if (cur.length > 1) lines.push({ pts: cur, closed: false });
+      });
+    });
+    return lines;
+  }
+
+  // Ribbon geometry for one feature: two vertices per point (one each side),
+  // each knowing its neighbours so the vertex shader can mitre the joins.
+  // Long edges are split to follow the sphere; the 50m data needs no thinning.
+  function outlineGeometry(kit, geom, alt) {
+    var pos = [], prev = [], next = [], side = [], index = [];
+    outlineLines(geom).forEach(function (line) {
+      var pts = [], src = line.pts;
+      for (var i = 0; i < src.length; i++) {
+        pts.push(src[i]);
+        var b = line.closed || i + 1 < src.length ? src[(i + 1) % src.length] : null;
+        if (!b) continue;
+        // The short way round: an edge from 179.9° to -179.9° crosses the date line.
+        var dl = b[0] - src[i][0], dp = b[1] - src[i][1];
+        if (dl > 180) dl -= 360; else if (dl < -180) dl += 360;
+        var steps = Math.ceil(Math.max(Math.abs(dl), Math.abs(dp)));
+        for (var s = 1; s < steps; s++) pts.push([src[i][0] + dl * s / steps, src[i][1] + dp * s / steps]);
+      }
+      var n = pts.length, first = pos.length / 3;
+      var xyz = pts.map(function (p) { var c = globe.getCoords(p[1], p[0], alt); return [c.x, c.y, c.z]; });
+      for (var k = 0; k < n; k++) {
+        var p = xyz[k];
+        var pv = xyz[k > 0 ? k - 1 : line.closed ? n - 1 : 0];
+        var nx = xyz[k < n - 1 ? k + 1 : line.closed ? 0 : n - 1];
+        for (var sd = -1; sd <= 1; sd += 2) {
+          pos.push(p[0], p[1], p[2]); prev.push(pv[0], pv[1], pv[2]); next.push(nx[0], nx[1], nx[2]); side.push(sd);
+        }
+      }
+      var segs = line.closed ? n : n - 1;
+      for (var q = 0; q < segs; q++) {
+        var a0 = first + 2 * q, b0 = first + 2 * ((q + 1) % n);
+        index.push(a0, a0 + 1, b0, a0 + 1, b0 + 1, b0);
+      }
+    });
+    if (!pos.length) return null;
+    var g = new kit.Geometry();
+    g.setAttribute('position', new kit.Attr(new Float32Array(pos), 3));
+    g.setAttribute('prev', new kit.Attr(new Float32Array(prev), 3));
+    g.setAttribute('next', new kit.Attr(new Float32Array(next), 3));
+    g.setAttribute('side', new kit.Attr(new Float32Array(side), 1));
+    g.setIndex(index);
+    return g;
+  }
+
+  function hexRgb(h) { var v = parseInt(h.slice(1), 16); return [(v >> 16 & 255) / 255, (v >> 8 & 255) / 255, (v & 255) / 255]; }
+
+  // Line width for the camera height: full width at country scale, a little
+  // thinner with the whole globe in view so small countries aren't swallowed.
+  function outlineScale(alt) { return alt <= 1 ? 1 : Math.max(0.6, 1 - 0.2 * (alt - 1)); }
+
+  // A see-through material with our own shaders, drawn over the imagery
+  // without a depth test (the shaders drop the far side of the globe).
+  function revealMaterial(kit, vs, fs, key, u) {
+    var mat = new kit.Material({ transparent: true, depthTest: false, depthWrite: false, side: 2 /* DoubleSide */ });
+    mat.__ttmGraded = true;   // not imagery: keep the colour grade off it
+    mat.onBeforeCompile = function (sh) {
+      sh.vertexShader = vs;
+      sh.fragmentShader = fs;
+      Object.keys(u).forEach(function (k) { sh.uniforms[k] = u[k]; });
+    };
+    mat.customProgramCacheKey = function () { return key; };
+    return mat;
+  }
+
+  // The tinted fill inside an outline: globe.gl builds the cap mesh, this is its
+  // material. Drawn like the lines (no depth test, far side dropped), so it can
+  // sit at ground level, matching the lines and the imagery, with no gaps where
+  // large flat cap triangles would dip under the map tiles, and no flicker
+  // between a province's fill and its country's.
+  function fillMaterial(color, opacity) {
+    var kit = outlineKit();
+    if (!kit) return null;
+    var mat = revealMaterial(kit, FILL_VS, FILL_FS, 'ttm-fill', {
+      uRadius: { value: globe.getGlobeRadius() }, uColor: { value: hexRgb(color) }, uOpacity: { value: opacity }
+    });
+    fillMats.push(mat);
+    return mat;
+  }
+
+  function outlineMesh(kit, geo, cssWidth, soft, color, opacity, order) {
+    var u = {
+      uRes: { value: [1, 1] }, uHalf: { value: 1 }, uSoft: { value: 1 }, uRadius: { value: globe.getGlobeRadius() },
+      uColor: { value: hexRgb(color) }, uOpacity: { value: opacity }
+    };
+    var mesh = new kit.Mesh(geo, revealMaterial(kit, OUTLINE_VS, OUTLINE_FS, 'ttm-outline', u));
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 50 + order;
+    mesh.onBeforeRender = function (renderer, scene, camera) {
+      var pr = renderer.getPixelRatio(), cv = renderer.domElement;
+      var alt = camera.position.length() / globe.getGlobeRadius() - 1;
+      var half = cssWidth * outlineScale(alt) * pr / 2;
+      u.uRes.value = [cv.width, cv.height];
+      u.uHalf.value = half + 0.5 * pr;     // half a pixel more for the soft edge
+      u.uSoft.value = Math.min(half, soft * pr);
+    };
+    return mesh;
+  }
+
+  function addOutline(geom, style, alt) {
+    var kit = outlineKit();
+    if (!kit || !geom) return;
+    var geo = outlineGeometry(kit, geom, alt);
+    if (!geo) return;
+    // Halos first (all of them), then country lines, then province lines on top.
+    var halo = outlineMesh(kit, geo, style.halo, style.halo * 0.3, '#05080c', 0.62, 0);
+    var line = outlineMesh(kit, geo, style.width, 1, style.color, 1, style.order);
+    globe.scene().add(halo);
+    globe.scene().add(line);
+    outlineObjs.push(halo, line);
+  }
+
+  function clearOutlines() {
+    var geos = [];
+    outlineObjs.forEach(function (o) {
+      if (o.parent) o.parent.remove(o);
+      if (geos.indexOf(o.geometry) < 0) geos.push(o.geometry);
+      o.material.dispose();
+    });
+    geos.forEach(function (g) { g.dispose(); });
+    fillMats.forEach(function (m) { m.dispose(); });
+    outlineObjs = []; fillMats = [];
+  }
+
   // ── Round visuals ──
   function clearMarks() {
     revealing = false;
     globe.htmlElementsData([]).arcsData([]).ringsData([]).polygonsData([]);
+    clearOutlines();
   }
 
   function showPending(lat, lng) {
@@ -315,23 +568,30 @@
     if (o.km > 30) globe.arcsData([{ a: o.tap.lat, b: o.tap.lng, c: o.target.lat, d: o.target.lng }]);
     globe.ringsData([{ lat: o.target.lat, lng: o.target.lng }]);
 
-    var polys = [];
+    // Each outlined shape: a faint fill (a globe.gl polygon cap with our own
+    // material, no stroke) and a wide outline on top (addOutline). Province
+    // lines go over country lines.
+    clearOutlines();
+    var polys = [], lines = [];
     var feats = features();
     function find(id) { for (var i = 0; i < feats.length; i++) if (feats[i].id === id) return feats[i]; return null; }
+    function add(role, f, fill, opacity, style) {
+      var rgb = hexRgb(fill).map(function (v) { return Math.round(v * 255); });
+      polys.push({ type: 'Feature', id: role, geometry: f.geometry, properties: {}, __alt: OUTLINE_ALT,
+        __capMat: fillMaterial(fill, opacity), __cap: 'rgba(' + rgb.join(',') + ',' + opacity + ')' });
+      lines.push([f.geometry, style]);
+    }
     var tf = o.targetCountryId && find(o.targetCountryId);
-    if (tf) polys.push(Object.assign({}, tf, { __cap: 'rgba(75,227,162,0.16)', __stroke: 'rgba(75,227,162,0.95)' }));
+    if (tf) add('target-country', tf, OUTLINE.country.color, 0.18, OUTLINE.country);
     if (o.tapCountryId && o.tapCountryId !== o.targetCountryId) {
       var ff = find(o.tapCountryId);
-      if (ff) polys.push(Object.assign({}, ff, { __cap: 'rgba(255,107,107,0.12)', __stroke: 'rgba(255,107,107,0.9)' }));
+      if (ff) add('tap-country', ff, OUTLINE.wrongCountry.color, 0.16, OUTLINE.wrongCountry);
     }
-    // Provinces sit a hair above the country so their outline doesn't z-fight its cap.
-    if (o.tapRegion && (!o.targetRegion || o.tapRegion.n !== o.targetRegion.n)) {
-      polys.push(Object.assign({}, o.tapRegion.feature, { __cap: 'rgba(255,107,107,0.08)', __stroke: 'rgba(255,107,107,0.85)', __alt: 0.0055 }));
-    }
-    if (o.targetRegion) {
-      polys.push(Object.assign({}, o.targetRegion.feature, { __cap: 'rgba(255,215,0,0.12)', __stroke: 'rgba(255,215,0,0.95)', __alt: 0.006 }));
-    }
-    globe.polygonsData(polys);
+    var sameRegion = o.tapRegion && o.targetRegion && o.tapRegion.c === o.targetRegion.c && o.tapRegion.n === o.targetRegion.n;
+    if (o.tapRegion && !sameRegion) add('tap-region', o.tapRegion.feature, OUTLINE.wrongRegion.color, 0.12, OUTLINE.wrongRegion);
+    if (o.targetRegion) add('target-region', o.targetRegion.feature, OUTLINE.region.color, 0.2, OUTLINE.region);
+    globe.polygonCapMaterial(function (f) { return f.__capMat; }).polygonsData(polys);
+    lines.forEach(function (l) { addOutline(l[0], l[1], OUTLINE_ALT); });
 
     // Frame both points.
     var mid = midpoint(o.tap.lat, o.tap.lng, o.target.lat, o.target.lng);
