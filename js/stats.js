@@ -168,7 +168,7 @@
     var html = '<ul class="miss-list">' + misses.map(function (r) {
       var p = Engine.byId[r.id]; if (!p) return '';
       if (ids.indexOf(p.id) < 0) ids.push(p.id);
-      return '<li><span class="sc ' + window.TTMGame.scoreClass(r.s) + '">' + r.s + '</span> ' + esc(p.n) + ' <span class="muted">· ' + num(r.km) + ' km' + (r.tier !== 'country' ? ' · wrong country' : '') + '</span></li>';
+      return '<li><span class="sc ' + window.TTMGame.scoreClass(r.s) + '">' + r.s + '</span> ' + esc(window.TTMGame.displayName(p)) + ' <span class="muted">· ' + num(r.km) + ' km' + (r.tier !== 'country' ? ' · wrong country' : '') + '</span></li>';
     }).join('') + '</ul>';
     return html + '<button class="btn" id="review-misses" data-ids="' + ids.join(',') + '">Review these now</button>';
   }

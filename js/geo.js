@@ -266,6 +266,47 @@
     return this.named(iso, name, lat, lng) || this.at(iso, lat, lng, 20);
   };
 
+  // ── The name shown in the prompt, written as MapTap writes it ──
+  // MapTap names the province before you tap, for the countries it outlines them in:
+  // "Pune, Maharashtra, India", "Chicago, Illinois, USA", "Banda Aceh, Sumatra, Indonesia",
+  // and the UK nation in place of the country ("Plymouth, England").
+  var COUNTRY_LABEL = { US: 'USA', GB: null };   // null: the nation stands in for the country
+  var COUNTRY_ALIASES = {
+    US: ['usa', 'us', 'u.s.', 'u.s.a.', 'united states', 'united states of america', 'america'],
+    GB: ['uk', 'u.k.', 'united kingdom', 'great britain', 'britain'],
+    CN: ['prc', "people's republic of china"], RU: ['russian federation']
+  };
+  var REGION_ALIASES = { 'd.c.': 'district of columbia', 'dc': 'district of columbia' };
+  function plainFold(s) { return String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim(); }
+  function looseName(s) {
+    return plainFold(s).replace(/\bst\.?(?=\s|-)/g, 'saint').replace(/[-.'\s]+/g, ' ').trim();
+  }
+  function sameRegion(seg, region) {
+    var a = foldName(seg), b = foldName(region);
+    return a === b || REGION_ALIASES[plainFold(seg)] === plainFold(region);
+  }
+  /*
+   * name: the place's own name ("Houston, Texas", "Beijing, China", "London, United Kingdom").
+   * region: the province/state it lies in (null if MapTap doesn't outline any there).
+   * countryName: the country's full name. Returns the name with the province spelt out.
+   */
+  function promptName(name, iso, region, countryName) {
+    if (!region || !name) return name;
+    var parts = String(name).split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+    var head = parts[0], label = region;
+    var country = Object.prototype.hasOwnProperty.call(COUNTRY_LABEL, iso) ? COUNTRY_LABEL[iso] : countryName;
+    var aliases = (COUNTRY_ALIASES[iso] || []).concat(countryName ? [plainFold(countryName)] : []);
+    var mids = parts.slice(1).filter(function (seg) {
+      if (sameRegion(seg, region)) { label = seg; return false; }   // keep the name's own spelling
+      return aliases.indexOf(plainFold(seg)) < 0;
+    });
+    var out = [head].concat(mids);
+    // "Beijing, China", not "Beijing, Beijing, China" (nor "St. Petersburg, Saint Petersburg").
+    if (looseName(head) !== looseName(label)) out.push(label);
+    if (country) out.push(country);
+    return out.join(', ');
+  }
+
   function fmtKm(km) {
     if (km < 1) return '<1 km';
     if (km < 10) return km.toFixed(1) + ' km';
@@ -276,7 +317,7 @@
     SCORING: SCORING, MULTIPLIERS: MULTIPLIERS, REGIONS: REGIONS, REGION_ORDER: REGION_ORDER,
     baseRegionFromSub: baseRegionFromSub, regionAt: regionAt, continentOf: continentOf,
     distanceKm: distanceKm, bearingDeg: bearingDeg, compass: compass, destination: destination,
-    distanceScore: distanceScore, roundScore: roundScore, CountryIndex: CountryIndex, Regions: Regions, fmtKm: fmtKm
+    distanceScore: distanceScore, roundScore: roundScore, CountryIndex: CountryIndex, Regions: Regions, promptName: promptName, fmtKm: fmtKm
   };
   root.TTMGeo = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

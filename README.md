@@ -12,6 +12,8 @@ Practice leans toward weak spots: the Pacific islands, Central & South Asia, Afr
 
 Every region has an **adaptive level** from 1 to 5. Average 88+ over 10 rounds and harder places unlock; drop below 60 and it eases off.
 
+As in MapTap, the prompt names the province or state before you tap, for the countries MapTap outlines them in: "Pune, Maharashtra, India", "Houston, Texas, USA", "Ulan-Ude, Republic of Buryatia, Russia", and the UK nation in place of the country ("Edinburgh, Scotland").
+
 After each tap you see the distance, points, an arc to the answer, the target country outlined, which country you actually tapped, and (as in MapTap) the province or state outlined in gold for the USA, Canada, Mexico, Brazil, Argentina, the UK nations, Russia, India, China, Indonesia (island groups) and Australia, with a ✓/✗ for whether you tapped in the right one, the three nearest well-known towns with distance and direction (e.g. "Lae is 300 km N of Port Moresby"), and a one-line fact.
 
 ## Scoring (same rules as the real game's published client code)
