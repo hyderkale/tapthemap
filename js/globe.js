@@ -20,9 +20,23 @@
   // (closer than about one globe radius up). Saves ~80 downloads on open.
   var TILE_MIN_LEVEL = 5;
   function tileUrl(x, y, l) { return TILES + l + '/' + y + '/' + x + '.jpg'; }
-  // Colour grade for all imagery: lift the dark navy ocean so islands, reefs
-  // and shelves stand out, without washing out land and ice.
-  var GRADE = 'diffuseColor.rgb = pow(diffuseColor.rgb, vec3(0.72)) * 1.08;';
+  // Colour grade for all imagery, to look like MapTap's globe: open water becomes
+  // one flat navy (MapTap's own colour), which also hides the patchy, seamed sea
+  // in the satellite mosaic, so coasts and islands stand out sharply; turquoise
+  // shallows and reefs keep their colour. Land gets a little more light and
+  // colour. Water is told apart by being blue-dominant and not bright.
+  var GRADE = [
+    'vec3 c = diffuseColor.rgb;',
+    'vec3 s = pow(max(c, 1e-4), vec3(0.4545));',
+    'float w = smoothstep(1.15, 1.35, s.b / max(s.g, 1e-3)) * smoothstep(1.2, 1.6, s.b / max(s.r, 1e-3))',
+    '        * (1.0 - smoothstep(0.38, 0.5, s.b));',
+    // Very dark sea (no colour to speak of, but not green like dark forest).
+    'w = max(w, (1.0 - smoothstep(0.1, 0.16, max(s.r, max(s.g, s.b)))) * smoothstep(0.95, 1.05, s.b / max(s.g, 1e-3)) * smoothstep(1.0, 1.15, s.b / max(s.r, 1e-3)));',
+    'c = pow(c, vec3(0.8)) * 1.15;',
+    'float l = dot(c, vec3(0.2126, 0.7152, 0.0722));',
+    'c = max(vec3(l) + (c - vec3(l)) * 1.15, 0.0);',
+    'diffuseColor.rgb = mix(c, vec3(0.0024, 0.0137, 0.102), w);'
+  ].join('\n');
 
   var globe, el, tapHandler = null, tappable = false;
   var countryFeatures = null, countryIndex = null;
@@ -67,11 +81,83 @@
     return e;
   }
 
-  // Slow down rotation when zoomed in so precise aiming is possible.
+  // ── Camera feel, measured on maptap.gg (Dec 2026) by driving both globes
+  // headlessly with the same drags, flicks, wheel notches and pinches. Heights
+  // are above the ground in globe radii (MapTap's own "altitude" is the camera's
+  // distance from the centre, i.e. one more than these).
+  var HOME_ALT = 1.45;       // MapTap's view for every game state (its 2.45)
+  var MIN_ALT = 0.019;       // closest MapTap allows (MapTap+; free stops at 0.07)
+  var MAX_ALT = 9;
+  var DAMPING = 0.1;         // glide after letting go
+  var PINCH_SPEED = 0.4;     // two-finger pinch: distance scales by (spread ratio)^0.4
+  var WHEEL_IN = 0.8, WHEEL_OUT = 1.2;  // a mouse-wheel notch: height ×0.8 in, ×1.2 out
+  var EASE = 0.15, EASE_MS = 500;       // ...eased in at 15% of the gap per 60 Hz frame
+  var AIM_KEEP = 0.3, AIM_PULL = 0.3;   // zooming in drifts the globe toward the pointer
+
+  // Drag speed by height: full speed (0.5) from MapTap's start view outwards,
+  // easing down to 0.01 near the ground so precise aiming is possible.
+  function rotateSpeedAt(alt) {
+    var t = Math.max(0, Math.min(1, (alt - 0.05) / 1.45));
+    return 0.01 + t * 0.49;
+  }
+
   function tuneControls(alt) {
     var c = globe.controls();
-    c.rotateSpeed = Math.max(0.05, Math.min(1, alt * 0.55));
-    c.zoomSpeed = 1.1;
+    c.rotateSpeed = rotateSpeedAt(alt);
+    c.zoomSpeed = PINCH_SPEED;   // globe.gl resets these on every camera change
+  }
+
+  // ── Wheel and trackpad zoom, done here rather than by three.js so it moves
+  // like MapTap's: each step scales the height above the ground (not the
+  // distance to the centre, which dives through the last few hundred km in one
+  // notch), eases in over a few frames, and when zooming in drifts the point
+  // under the pointer toward the screen centre. ──
+  var zoomGoal = null, zoomAt = 0, lastFrame = 0;
+  function onWheel(e) {
+    e.preventDefault();
+    e.stopPropagation();   // keep it from three.js's own wheel zoom
+    var dy = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 600 : 1);
+    if (!dy) return;
+    var step;
+    if (Math.abs(dy) > 20) step = dy > 0 ? WHEEL_OUT : WHEEL_IN;      // mouse wheel notch
+    else step = 1 + Math.sign(dy) * Math.sqrt(Math.abs(dy)) * 0.02;   // trackpad scroll or pinch
+    if (dy < 0) aimToward(e.clientX, e.clientY);
+    var now = performance.now();
+    if (zoomGoal == null || now - zoomAt > EASE_MS) zoomGoal = globe.pointOfView().altitude;
+    zoomGoal = Math.max(MIN_ALT, Math.min(MAX_ALT, zoomGoal * step));
+    zoomAt = now;
+  }
+
+  // Turn the globe a share (AIM_PULL) of the way from the point under the pointer
+  // to the point AIM_KEEP of the way from the centre to the pointer. Repeated
+  // notches bring the place you're pointing at most of the way to the centre.
+  function aimToward(cx, cy) {
+    var rect = el.getBoundingClientRect();
+    var x = cx - rect.left, y = cy - rect.top, mx = rect.width / 2, my = rect.height / 2;
+    var under = globe.toGlobeCoords(x, y);
+    if (!under) return;
+    var hold = globe.toGlobeCoords(mx + AIM_KEEP * (x - mx), my + AIM_KEEP * (y - my)) || globe.pointOfView();
+    var dLng = under.lng - hold.lng;
+    if (dLng > 180) dLng -= 360;
+    if (dLng < -180) dLng += 360;
+    // Fed through the controls' own damped rotation, as a drag would be.
+    var d = globe.controls()._sphericalDelta;
+    if (!d) return;
+    d.theta += dLng * Math.PI / 180 * AIM_PULL;
+    d.phi += (hold.lat - under.lat) * Math.PI / 180 * AIM_PULL;
+  }
+
+  // Per frame: move the camera height toward the wheel's goal.
+  function easeZoom(now) {
+    var dt = Math.min(100, now - (lastFrame || now));
+    lastFrame = now;
+    if (zoomGoal == null) return;
+    if (now - zoomAt > EASE_MS) { zoomGoal = null; return; }
+    var cam = globe.camera(), R = globe.getGlobeRadius();
+    var h = cam.position.length() / R - 1;
+    if (Math.abs(zoomGoal - h) < 1e-5) return;
+    var k = 1 - Math.pow(1 - EASE, dt / (1000 / 60));
+    cam.position.setLength(R * (1 + h + (zoomGoal - h) * k));
   }
 
   function init(container, onTap) {
@@ -83,14 +169,14 @@
       .backgroundColor('rgba(0,0,0,0)')
       .showAtmosphere(true)
       .atmosphereColor('#79b4ff')
-      .atmosphereAltitude(0.16)
+      .atmosphereAltitude(0.15)
       .htmlElementsData([])
       .htmlLat('lat').htmlLng('lng').htmlAltitude(0)
       .htmlElement(markerEl)
       .arcsData([])
       .arcStartLat('a').arcStartLng('b').arcEndLat('c').arcEndLng('d')
       .arcColor(function () { return ['#ff6b6b', '#4be3a2']; })
-      .arcStroke(0.45)
+      .arcStroke(0.45).arcsTransitionDuration(0)
       .arcAltitudeAutoScale(0.35)
       .arcDashLength(0.5).arcDashGap(0.15).arcDashInitialGap(1).arcDashAnimateTime(1200)
       .ringsData([])
@@ -102,7 +188,7 @@
       .polygonStrokeColor(function (f) { return f.__stroke; })
       .polygonAltitude(function (f) { return f.__alt || 0.004; })
       .polygonsTransitionDuration(0)
-      .onZoom(function (pov) { tuneControls(pov.altitude); camAlt = pov.altitude; fadeGlow(); });
+      .onZoom(function (pov) { tuneControls(pov.altitude); camAlt = pov.altitude; fadeGlow(); fitArc(); });
 
     // Our own tap detection (works the same for mouse and touch): a short press that
     // barely moves, with a single pointer, is a tap; anything else is a drag or pinch.
@@ -128,18 +214,24 @@
     el.addEventListener('pointercancel', release, true);
 
     var c = globe.controls();
-    c.minDistance = 100.3;   // globe radius is 100: about 20 km up, street-grid scale
-    c.maxDistance = 600;
+    var R = globe.getGlobeRadius();
+    c.minDistance = R * (1 + MIN_ALT);   // about 120 km up
+    c.maxDistance = R * (1 + MAX_ALT);
     c.enableDamping = true;
-    c.dampingFactor = 0.12;
-    globe.pointOfView({ lat: 15, lng: 20, altitude: 2.3 });
-    tuneControls(2.3);
+    c.dampingFactor = DAMPING;
+    // globe.gl turns on three.js's zoom-to-cursor, which shifts the orbit centre
+    // off the globe and makes pinches slide sideways; MapTap zooms about the centre.
+    c.zoomToCursor = false;
+    c.addEventListener('start', function () { zoomGoal = null; });
+    el.addEventListener('wheel', onWheel, { capture: true, passive: false });
+    globe.pointOfView({ lat: 15, lng: 20, altitude: HOME_ALT });
+    tuneControls(HOME_ALT);
 
-    // Even, white light so the imagery shows its real colours (the default grey
-    // ambient plus a single sun left most of the globe at ~60% brightness).
+    // Flat, even light, as on MapTap (its globe is unlit): the imagery shows its
+    // own colours with no shading toward the edges.
     var lights = globe.lights();
-    lights[0].color.set(0xffffff); lights[0].intensity = Math.PI * 0.85;
-    lights[1].intensity = Math.PI * 0.3;
+    lights[0].color.set(0xffffff); lights[0].intensity = Math.PI;
+    lights[1].intensity = 0;
     var gm = globe.globeMaterial();
     gm.specular.set(0x000000); gm.shininess = 0;
     requestAnimationFrame(upkeep);
@@ -167,22 +259,50 @@
   // base must sit close, or it would look shifted (parallax) while tiles load.
   function baseDepth(alt) { return Math.min(0.003, 0.4 * alt * alt); }
 
-  // Each frame: colour-grade new tiles as they arrive, and keep the base image
-  // visible just beneath the tiles (globe.gl hides it once tiles are on).
-  function upkeep() {
-    var base = globe.globeMaterial();
+  // Each frame: ease the wheel zoom, keep the base image visible just beneath
+  // the tiles (globe.gl hides it once tiles are on) and switch tiles on or off.
+  // The scene is searched only until the base globe and tile engine are found;
+  // after that the per-frame work is a handful of assignments.
+  var baseMesh = null;
+  function upkeep(now) {
+    easeZoom(now);
     var alt = globe.pointOfView().altitude;
-    if (alt !== camAlt) { camAlt = alt; fadeGlow(); }
-    globe.scene().traverse(function (o) {
-      var m = o.material;
-      if (o.thresholds && !tileEngine) { tileEngine = o; sharpen(o); }
-      if (o === tileEngine) syncTiles();
-      if (!o.isMesh || !m || Array.isArray(m)) return;
-      if (m === base) { o.visible = true; o.scale.setScalar(1 - baseDepth(camAlt)); }
-      if (m === base && !glowObj && m.map && window.TTM_ISLANDS) glowObj = buildGlow(o);
+    if (alt !== camAlt) { camAlt = alt; fadeGlow(); fitArc(); }
+    if (!baseMesh || !tileEngine) findParts();
+    if (tileEngine) syncTiles();
+    if (baseMesh) {
+      var m = baseMesh.material;
+      baseMesh.visible = true;
+      baseMesh.scale.setScalar(1 - baseDepth(camAlt));
       if (m.map && !m.__ttmGraded) grade(m);
-    });
+      if (!glowObj && m.map && window.TTM_ISLANDS) glowObj = buildGlow(baseMesh);
+    }
     requestAnimationFrame(upkeep);
+  }
+
+  function findParts() {
+    var base = globe.globeMaterial();
+    globe.scene().traverse(function (o) {
+      if (o.thresholds && !tileEngine) adoptTileEngine(o);
+      if (o.isMesh && o.material === base) baseMesh = o;
+    });
+  }
+
+  // Grade each tile as globe.gl adds it, which it does the moment the tile's
+  // image arrives, so a tile is never drawn even once in its raw colours (raw
+  // tiles are darker, with a near-black sea, and showed as dark squares).
+  function adoptTileEngine(engine) {
+    tileEngine = engine;
+    sharpen(engine);
+    var add = engine.add;
+    engine.add = function () {
+      for (var i = 0; i < arguments.length; i++) {
+        var m = arguments[i] && arguments[i].material;
+        if (m && m.map && !m.__ttmGraded) grade(m);
+      }
+      return add.apply(this, arguments);
+    };
+    engine.traverse(function (o) { if (o.material && o.material.map && !o.material.__ttmGraded) grade(o.material); });
   }
 
   // globe.gl picks the tile level for 256 px tiles on a standard screen; one
@@ -251,6 +371,19 @@
     obj.visible = glowOn && t > 0;
   }
   function fadeGlow() { if (glowObj) fadeGlowOn(glowObj); }
+
+  // The answer arc's width is set on the globe, so zoomed in it would swell into
+  // a thick band. Thin it in proportion to height below the reveal's usual
+  // framing, so it stays about the same width on screen. Changed in 20% steps,
+  // as each change rebuilds the arc.
+  var arcStep = null;
+  function fitArc() {
+    var w = 0.45 * Math.max(0.03, Math.min(1, camAlt / 1.2));
+    var st = Math.round(Math.log(w) / Math.log(1.2));
+    if (st === arcStep) return;
+    arcStep = st;
+    globe.arcStroke(Math.pow(1.2, st));
+  }
   function setGlow(on) { glowOn = !!on; fadeGlow(); }
 
   function resize() {
@@ -371,20 +504,22 @@
 
   // Start of a round: zoom back out a little, keeping the current centre (no hints).
   function zoomOutForRound() {
+    zoomGoal = null;
+    globe.controls().autoRotate = false;   // home screen's slow spin must not carry into play
     var pov = globe.pointOfView();
-    globe.pointOfView({ lat: Math.max(-60, Math.min(60, pov.lat)), lng: pov.lng, altitude: Math.max(pov.altitude, 1.9) }, 700);
+    globe.pointOfView({ lat: Math.max(-60, Math.min(60, pov.lat)), lng: pov.lng, altitude: Math.max(pov.altitude, HOME_ALT) }, 700);
   }
 
   function zoomBy(f) {
     var pov = globe.pointOfView();
-    globe.pointOfView({ lat: pov.lat, lng: pov.lng, altitude: Math.min(5, Math.max(0.003, pov.altitude * f)) }, 300);
-    tuneControls(pov.altitude * f);
+    zoomGoal = null;
+    globe.pointOfView({ lat: pov.lat, lng: pov.lng, altitude: Math.min(MAX_ALT, Math.max(MIN_ALT, pov.altitude * f)) }, 300);
   }
 
   window.TTMGlobe = {
     init: init,
     resize: resize,
-    setTappable: function (v) { tappable = !!v; el.classList.toggle('tappable', tappable); },
+    setTappable: function (v) { tappable = !!v; el.classList.toggle('tappable', tappable); if (tappable) globe.controls().autoRotate = false; },
     setBorders: setBorders,
     setGlow: setGlow,
     clear: clearMarks,
