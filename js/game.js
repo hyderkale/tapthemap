@@ -27,6 +27,21 @@
     AR: 'province', RU: 'region', ID: 'island group', GB: 'nation' };
   function isoOf(place) { return place.cc || (place.pc && C.poly[place.pc] ? C.poly[place.pc].i : null); }
 
+  // The place's province/state (for the countries MapTap outlines them in), and its
+  // name as MapTap writes it in the prompt, with that province named up front.
+  var regCache = {};
+  function placeRegion(place) {
+    if (!Object.prototype.hasOwnProperty.call(regCache, place.id)) {
+      regCache[place.id] = Globe.placeRegion(isoOf(place), place.n, place.la, place.lo) || null;
+    }
+    return regCache[place.id];
+  }
+  function displayName(place) {
+    var reg = placeRegion(place);
+    if (!reg) return place.n;
+    return G.promptName(place.n, reg.c, reg.n, C.iso[reg.c] ? C.iso[reg.c].n : null);
+  }
+
   function tapContinent(polyId, lat, lng) {
     if (!polyId) return null;
     var meta = C.poly[polyId];
@@ -70,7 +85,7 @@
     Globe.clear();
     Globe.zoomOutForRound();
     renderHUD();
-    $('#prompt .name').textContent = place.n;
+    $('#prompt .name').textContent = displayName(place);
     $('#prompt .type').textContent = TYPE_LABEL[place.t] || '';
     $('#prompt').classList.remove('pop'); void $('#prompt').offsetWidth; $('#prompt').classList.add('pop');
     Globe.setTappable(true);
@@ -117,7 +132,7 @@
     S.total += res.score * mult;
     // Province / state, for the countries MapTap outlines them in.
     var iso = isoOf(place);
-    var tReg = Globe.placeRegion(iso, place.n, place.la, place.lo);
+    var tReg = placeRegion(place);
     var pReg = tReg && tapC && C.poly[tapC] && C.poly[tapC].i === iso ? Globe.regionAt(iso, lat, lng, 5) : null;
     var round = {
       t: Date.now(), id: place.id, m: S.mode, g: S.gameId, km: Math.round(km), s: res.score, ds: res.distanceScore,
@@ -176,7 +191,7 @@
       '<div class="res-head"><div class="pts ' + scoreClass(res.score) + '">' + res.score + '<small>pts</small></div>' +
       '<div class="res-meta"><div class="km">' + (km < 5 ? 'Spot on!' : esc(G.fmtKm(km)) + ' off') + '</div>' + multHtml + boost + '</div></div>' +
       '<div class="chips">' + tierHtml + '</div>' +
-      '<h3>' + esc(place.n) + ' <span class="tag">' + esc(TYPE_LABEL[place.t] || '') + ' · ' + esc(G.REGIONS[place.r].name) + '</span></h3>' +
+      '<h3>' + esc(displayName(place)) + ' <span class="tag">' + esc(TYPE_LABEL[place.t] || '') + ' · ' + esc(G.REGIONS[place.r].name) + '</span></h3>' +
       (tReg ? '<p class="prov"><span class="prov-key" aria-hidden="true"></span>In <b>' + esc(tReg.n) + '</b>' +
         (C.iso[tReg.c] ? ', ' + esc(C.iso[tReg.c].n) : '') + ' <span class="muted">(' + esc(word) + ' in gold)</span></p>' : '') +
       '<p class="fact">' + esc(place.f || '') + '</p>' +
@@ -222,7 +237,7 @@
       html += '<div class="big-total ' + (S.total >= 950 ? 'g4' : S.total >= 900 ? 'g3' : 'g1') + '">' + S.total + '<small>/1000</small></div>';
       html += '<p class="goal-line">' + (gap >= 0 ? 'Above your 950 goal by ' + gap + '. 🎯' : (-gap) + ' short of 950.') + '</p>';
       var lost = r.map(function (x, i) { return { x: x, i: i, lost: (100 - x.s) * x.mult }; }).sort(function (a, b) { return b.lost - a.lost; })[0];
-      if (lost && lost.lost > 0) html += '<p class="hint">Biggest leak: round ' + (lost.i + 1) + ' (' + esc(lost.x.place.n) + ') cost ' + lost.lost + ' points' + (lost.x.mult > 1 ? ' at ×' + lost.x.mult : '') + '.</p>';
+      if (lost && lost.lost > 0) html += '<p class="hint">Biggest leak: round ' + (lost.i + 1) + ' (' + esc(displayName(lost.x.place)) + ') cost ' + lost.lost + ' points' + (lost.x.mult > 1 ? ' at ×' + lost.x.mult : '') + '.</p>';
     } else {
       html += '<div class="big-total ' + scoreClass(avg) + '">' + avg + '<small> avg</small></div>';
       var nailed = r.filter(function (x) { return x.s >= Engine.TARGET; }).length;
@@ -230,7 +245,7 @@
     }
     html += '<table class="sum-table"><thead><tr><th>#</th><th>Place</th><th class="n">km</th><th class="n">Pts</th>' + (S.mode === 'daily' ? '<th class="n">×</th>' : '') + '</tr></thead><tbody>';
     r.forEach(function (x, i) {
-      html += '<tr><td>' + (i + 1) + '</td><td>' + esc(x.place.n) + (x.tier !== 'country' ? ' <span class="miss-c">✗ country</span>' :
+      html += '<tr><td>' + (i + 1) + '</td><td>' + esc(displayName(x.place)) + (x.tier !== 'country' ? ' <span class="miss-c">✗ country</span>' :
         x.tpv && x.tpv !== x.pv ? ' <span class="miss-c">✗ ' + esc(REGION_WORD[isoOf(x.place)] || 'province') + '</span>' : '') + '</td><td class="n">' + Math.round(x.km).toLocaleString('en-US') + '</td><td class="n"><span class="sc ' + scoreClass(x.s) + '">' + x.s + '</span></td>' + (S.mode === 'daily' ? '<td class="n">' + x.mult + '</td>' : '') + '</tr>';
     });
     html += '</tbody></table>';
@@ -280,6 +295,6 @@
     start: start, onTap: onTap, confirm: confirmPending, quit: quit,
     active: function () { return !!S; },
     setHooks: function (h) { hooks = Object.assign(hooks, h); },
-    TYPE_LABEL: TYPE_LABEL, scoreClass: scoreClass, esc: esc
+    TYPE_LABEL: TYPE_LABEL, scoreClass: scoreClass, esc: esc, displayName: displayName
   };
 })();

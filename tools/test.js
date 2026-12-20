@@ -25,6 +25,23 @@ console.log('Geometry');
 t('London→Paris ≈ 344 km', () => assert(Math.abs(G.distanceKm(51.5074, -0.1278, 48.8566, 2.3522) - 344) < 3));
 t('compass bearing Port Moresby→Lae is N/NW', () => assert(['N', 'NW'].includes(G.compass(G.bearingDeg(-9.44, 147.18, -6.72, 147.0)))));
 
+console.log('Prompt names the province, as MapTap does');
+const pn = (n, iso, reg, cn) => G.promptName(n, iso, reg, cn);
+t('city + country → city, province, country', () => assert.strictEqual(pn('Pune, India', 'IN', 'Maharashtra', 'India'), 'Pune, Maharashtra, India'));
+t('US state name gets USA', () => assert.strictEqual(pn('Houston, Texas', 'US', 'Texas', 'United States'), 'Houston, Texas, USA'));
+t('"United States" becomes USA', () => assert.strictEqual(pn('Grand Canyon, USA', 'US', 'Arizona', 'United States'), 'Grand Canyon, Arizona, USA'));
+t('UK nation stands in for the country', () => assert.strictEqual(pn('Edinburgh, United Kingdom', 'GB', 'Scotland', 'United Kingdom'), 'Edinburgh, Scotland'));
+t('MapTap\'s own names are kept as they are', () => {
+  assert.strictEqual(pn('Chicago, Illinois, USA', 'US', 'Illinois', 'United States'), 'Chicago, Illinois, USA');
+  assert.strictEqual(pn('Ternate, Maluku Islands, Indonesia', 'ID', 'Maluku', 'Indonesia'), 'Ternate, Maluku Islands, Indonesia');
+  assert.strictEqual(pn('Plymouth, England', 'GB', 'England', 'United Kingdom'), 'Plymouth, England');
+});
+t('no repeat when the city is the province', () => assert.strictEqual(pn('Beijing, China', 'CN', 'Beijing', 'China'), 'Beijing, China'));
+t('St. matches Saint', () => assert.strictEqual(pn('St. Petersburg, Russia', 'RU', 'Saint Petersburg', 'Russia'), 'St. Petersburg, Russia'));
+t('sub-locality kept', () => assert.strictEqual(pn('Old Faithful, Yellowstone', 'US', 'Wyoming', 'United States'), 'Old Faithful, Yellowstone, Wyoming, USA'));
+t('D.C. counts as the district', () => assert.strictEqual(pn('Washington, D.C.', 'US', 'District of Columbia', 'United States'), 'Washington, D.C., USA'));
+t('no province → name unchanged', () => assert.strictEqual(pn('Suva, Fiji', 'FJ', null, 'Fiji'), 'Suva, Fiji'));
+
 console.log('Share-text parser');
 global.window = { TTMStore: {}, TTMGeo: G };
 global.document = { querySelector: () => null };
