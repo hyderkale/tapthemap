@@ -40,6 +40,10 @@ t('no repeat when the city is the province', () => assert.strictEqual(pn('Beijin
 t('St. matches Saint', () => assert.strictEqual(pn('St. Petersburg, Russia', 'RU', 'Saint Petersburg', 'Russia'), 'St. Petersburg, Russia'));
 t('sub-locality kept', () => assert.strictEqual(pn('Old Faithful, Yellowstone', 'US', 'Wyoming', 'United States'), 'Old Faithful, Yellowstone, Wyoming, USA'));
 t('D.C. counts as the district', () => assert.strictEqual(pn('Washington, D.C.', 'US', 'District of Columbia', 'United States'), 'Washington, D.C., USA'));
+t('Pakistan, as MapTap names it', () => {
+  assert.strictEqual(pn('Lahore, Pakistan', 'PK', 'Punjab', 'Pakistan'), 'Lahore, Punjab, Pakistan');
+  assert.strictEqual(pn('Islamabad, Pakistan', 'PK', 'Islamabad', 'Pakistan'), 'Islamabad, Pakistan');
+});
 t('no province → name unchanged', () => assert.strictEqual(pn('Suva, Fiji', 'FJ', null, 'Fiji'), 'Suva, Fiji'));
 
 console.log('Share-text parser');
@@ -133,12 +137,27 @@ console.log('Provinces and states');
     ['AR', 'Viedma, Río Negro, Argentina', -40.81, -62.99, 'Río Negro'],
     ['AU', 'Port Hedland, Western Australia, Australia', -20.31, 118.60, 'Western Australia'],
     ['AU', 'Hobart, Australia', -42.88, 147.33, 'Tasmania'],
+    ['PK', 'Lahore, Punjab, Pakistan', 31.56, 74.35, 'Punjab'],
+    ['PK', 'Karachi, Pakistan', 24.86, 67.01, 'Sindh'],
+    ['PK', 'Quetta, Pakistan', 30.18, 66.99, 'Balochistan'],
+    ['PK', 'Peshawar, Pakistan', 34.01, 71.58, 'Khyber Pakhtunkhwa'],
+    ['PK', 'Gilgit, Pakistan', 35.92, 74.31, 'Gilgit-Baltistan'],
+    ['PK', 'Muzaffarabad, Pakistan', 34.37, 73.47, 'Azad Kashmir'],
+    ['PK', 'Islamabad, Pakistan', 33.69, 73.06, 'Islamabad'],
+    ['IN', 'Amritsar, Punjab, India', 31.63, 74.87, 'Punjab'],
     ['US', 'Springfield, Texas', 39.80, -89.65, 'Illinois'],   // a wrong name far away loses to the coordinates
   ];
   for (const [iso, name, la, lo, want] of cases) {
     t(name + ' → ' + want, () => { const r = RG.forPlace(iso, name, la, lo); assert.strictEqual(r && r.n, want); });
   }
-  t('no provinces outside the eleven countries', () => assert.strictEqual(RG.forPlace('FR', 'Lyon, France', 45.76, 4.84), null));
+  // Two Punjabs: each country only ever finds its own.
+  t('Pakistan\'s Punjab is not India\'s', () => {
+    assert.strictEqual(RG.at('IN', 31.56, 74.35), null);           // Lahore, in India's index
+    assert.strictEqual(RG.at('PK', 31.63, 74.87), null);           // Amritsar, in Pakistan's
+    assert.strictEqual(RG.forPlace('PK', 'Ludhiana, Punjab, Pakistan', 30.90, 75.85), null);
+    assert.strictEqual(RG.forPlace('IN', 'Amritsar, Punjab, India', 31.63, 74.87).c, 'IN');
+  });
+  t('no provinces outside the twelve countries', () => assert.strictEqual(RG.forPlace('FR', 'Lyon, France', 45.76, 4.84), null));
   t('every province has a name and a country', () => {
     const fs = require('topojson-client').feature(topo, topo.objects.r).features;
     assert.ok(fs.length > 300);

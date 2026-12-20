@@ -2,7 +2,8 @@
 /*
  * Builds data/regions.js: province / state outlines for the countries where
  * MapTap outlines the province on the answer reveal (USA, Canada, Mexico,
- * Brazil, Argentina, UK nations, Russia, India, China, Indonesia, Australia).
+ * Brazil, Argentina, UK nations, Russia, India, China, Indonesia, Australia,
+ * Pakistan).
  *
  * Source: Natural Earth 1:10m admin-1 states and provinces (public domain).
  *   curl -L -o tools/ne_10m_admin_1_states_provinces.geojson \
@@ -20,7 +21,7 @@ const mapshaper = require('mapshaper');
 const ROOT = path.join(__dirname, '..');
 const SRC = process.argv[2] || path.join(__dirname, 'ne_10m_admin_1_states_provinces.geojson');
 
-const COUNTRIES = ['US', 'CA', 'MX', 'BR', 'AR', 'GB', 'RU', 'IN', 'CN', 'ID', 'AU'];
+const COUNTRIES = ['US', 'CA', 'MX', 'BR', 'AR', 'GB', 'RU', 'IN', 'CN', 'ID', 'AU', 'PK'];
 
 // Indonesia is outlined by island group, as MapTap names it ("Surabaya, Java,
 // Indonesia"), not by its 38 provinces.
@@ -50,7 +51,12 @@ const NAME_FIX = {
   MX: { México: 'State of Mexico', 'Distrito Federal': 'Mexico City' },
   BR: { 'Distrito Federal': 'Federal District' },
   AR: { 'Buenos Aires': 'Buenos Aires Province', 'Ciudad de Buenos Aires': 'Buenos Aires City' },
-  CA: { Québec: 'Quebec' }
+  CA: { Québec: 'Quebec' },
+  // Pakistan as MapTap names it since Dec 2026 ("Lahore, Punjab, Pakistan"): English
+  // names, the former tribal areas merged into Khyber Pakhtunkhwa (2018), and the
+  // capital territory as plain "Islamabad". Its Punjab shares a name with India's;
+  // every lookup is per country, so the two never meet.
+  PK: { 'F.A.T.A.': 'Khyber Pakhtunkhwa', 'F.C.T.': 'Islamabad' }
 };
 
 function displayName(p) {
@@ -64,7 +70,7 @@ function displayName(p) {
     if (p.type_en === 'Region' && !/Krai$/.test(en)) return en + ' Oblast';
     return en;
   }
-  if (c === 'CN' || c === 'IN') return p.name_en || name;
+  if (c === 'CN' || c === 'IN' || c === 'PK') return p.name_en || name;
   return name;                                             // US, CA, MX, BR, AR, AU keep local spelling
 }
 

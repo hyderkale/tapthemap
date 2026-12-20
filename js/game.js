@@ -24,7 +24,7 @@
 
   // What MapTap calls the subdivision it outlines, per country.
   var REGION_WORD = { US: 'state', MX: 'state', BR: 'state', AU: 'state', IN: 'state', CA: 'province', CN: 'province',
-    AR: 'province', RU: 'region', ID: 'island group', GB: 'nation' };
+    AR: 'province', PK: 'province', RU: 'region', ID: 'island group', GB: 'nation' };
   function isoOf(place) { return place.cc || (place.pc && C.poly[place.pc] ? C.poly[place.pc].i : null); }
 
   // The place's province/state (for the countries MapTap outlines them in), and its
