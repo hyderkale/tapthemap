@@ -56,6 +56,22 @@
   <div id="confirmbar" hidden><button id="confirm-btn" class="btn primary">Confirm tap <kbd>↵</kbd></button><span class="muted">or tap again to move it</span></div>
   <section id="result" class="sheet" hidden aria-live="polite"></section>
 
+  <!-- Provinces: explore and quiz, over the live globe -->
+  <section id="provinces" hidden>
+    <div class="pv-top">
+      <div class="pv-modes" id="pv-modes" role="tablist" aria-label="Provinces mode">
+        <button data-pmode="explore" class="on">Explore</button>
+        <button data-pmode="tap">Tap quiz</button>
+        <button data-pmode="name">Name quiz</button>
+      </div>
+      <div class="pv-chips" id="pv-chips" aria-label="Country"></div>
+    </div>
+    <div id="pv-prompt" hidden><span class="lbl">Tap</span><span class="name"></span><span class="type"></span></div>
+    <div id="pv-card" class="pv-card" aria-live="polite"></div>
+  </section>
+  <div id="pv-tip" hidden></div>
+  <section id="pv-list" class="panel" hidden><div class="content"></div></section>
+
   <!-- End-of-session summary -->
   <section id="summary" class="panel" hidden><div class="content"></div></section>
 
@@ -130,6 +146,7 @@
 
   <nav id="nav" hidden>
     <button data-view="home"><span class="ico">◉</span>Play</button>
+    <button data-view="provinces"><span class="ico">◈</span>Provinces</button>
     <button data-view="stats"><span class="ico">▤</span>Stats</button>
     <button data-view="log"><span class="ico">✎</span>Log score</button>
     <button data-view="settings"><span class="ico">⚙</span>Settings</button>
@@ -143,6 +160,7 @@
   <script src="data/places.js"></script>
   <script src="data/islands.js"></script>
   <script src="data/regions.js"></script>
+  <script src="data/provinces.js"></script>
   <script src="js/geo.js"></script>
   <script src="js/store.js"></script>
   <script src="js/engine.js"></script>
@@ -152,6 +170,7 @@
   <script src="js/maptap.js"></script>
   <script src="js/log.js"></script>
   <script src="js/stats.js"></script>
+  <script src="js/provinces.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

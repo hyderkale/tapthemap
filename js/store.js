@@ -6,6 +6,8 @@
   'use strict';
   var KEY = 'tapthemap.v1';
   var MAX_ROUNDS = 20000;
+  var DAY = 864e5;
+  var PROV_BOX = [0, 10 * 60e3, DAY, 3 * DAY, 7 * DAY, 21 * DAY, 60 * DAY];
   var DEFAULT_FOCUS = ['PAC', 'CAS', 'SAS', 'WAF', 'CAF', 'EAF', 'SAF'];
 
   function fresh() {
@@ -16,6 +18,7 @@
       srs: {},      // placeId -> { b, due, n, best, last }
       levels: {},   // region -> { l, at }
       real: [],     // { date: 'YYYY-MM-DD', scores: [..] or null, total, places?: [{ n, la, lo }] x5 }
+      prov: {},     // "BR|Mato Grosso" -> { n, ok, b, due, last } (Provinces tab quizzes)
       settings: { borders: false, islandGlow: true, confirmTap: false, focus: DEFAULT_FOCUS.slice() }
     };
   }
@@ -32,6 +35,10 @@
     for (var s in def.settings) if (!sameKind(st.settings[s], def.settings[s])) st.settings[s] = def.settings[s];
     st.rounds = st.rounds.filter(isObj);
     st.games = st.games.filter(isObj);
+    for (var pk in st.prov) {
+      var pr = st.prov[pk];
+      if (!isObj(pr) || !isNum(pr.b) || !isNum(pr.due)) delete st.prov[pk];
+    }
     st.real = st.real.filter(function (e) {
       if (!isObj(e) || typeof e.date !== 'string' || typeof e.total !== 'number') return false;
       if (!(Array.isArray(e.scores) && e.scores.length === 5 && e.scores.every(isNum))) e.scores = null;
@@ -99,6 +106,22 @@
       state.real = state.real.filter(function (e) { return e.date !== date; });
       save();
     },
+
+    // Province quizzes: a light spaced-repetition box per province. A right
+    // answer moves it up a box (back in 10 min, 1 day, 3 days, 1 week, 3 weeks,
+    // 2 months); a wrong one sends it back to the start.
+    prov: function (k) { return state.prov[k] || null; },
+    recordProv: function (k, ok) {
+      var r = state.prov[k] || (state.prov[k] = { n: 0, ok: 0, b: 0, due: 0 });
+      var now = Date.now();
+      r.n++;
+      if (ok) { r.ok++; r.b = Math.min(PROV_BOX.length - 1, r.b + 1); } else r.b = 0;
+      r.due = now + PROV_BOX[r.b];
+      r.last = now;
+      save();
+      return r;
+    },
+    PROV_LEARNED: 2,
 
     exportJSON: function () { return JSON.stringify(state); },
     importJSON: function (text) {

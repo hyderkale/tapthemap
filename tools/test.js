@@ -163,6 +163,36 @@ console.log('Provinces and states');
     assert.ok(fs.length > 300);
     fs.forEach(f => assert.ok(f.properties.n && /^[A-Z]{2}$/.test(f.properties.c)));
   });
+
+  console.log('Provinces tab data');
+  const pctx = { window: {} };
+  new Function('window', require('fs').readFileSync(require('path').join(__dirname, '..', 'data', 'provinces.js'), 'utf8'))(pctx.window);
+  const P = pctx.window.TTM_PROVINCES;
+  const keys = Object.keys(P);
+  t('one entry per province outline', () => assert.strictEqual(keys.length, topo.objects.r.geometries.length));
+  t('every label point lies in its own province', () => {
+    const bad = keys.filter(k => { const [c, n] = k.split('|'); const r = RG.at(c, P[k].l[1], P[k].l[0]); return !r || r.n !== n; });
+    assert.deepStrictEqual(bad, []);
+  });
+  t('every capital lies in (or within 30 km of) its province', () => {
+    const bad = keys.filter(k => P[k].cap && !RG.idx[k.split('|')[0]].containsNear(k.split('|')[1], P[k].cap.la, P[k].cap.lo, 30) &&
+      !['IN|Punjab', 'IN|Haryana', 'IN|Puducherry'].includes(k));   // Chandigarh is outside both; NE's Puducherry is only Mahé
+    assert.deepStrictEqual(bad, []);
+  });
+  t('every quizzable province has a capital', () => {
+    const skip = ['AU|Ashmore and Cartier Islands', 'AU|Jervis Bay Territory', 'AU|Lord Howe Island', 'AU|Macquarie Island'];
+    assert.deepStrictEqual(keys.filter(k => !P[k].cap && !skip.includes(k)), []);
+  });
+  t('neighbours go both ways', () => {
+    keys.forEach(k => { const c = k.split('|')[0]; P[k].nb.forEach(n => assert.ok(P[c + '|' + n].nb.includes(k.split('|')[1]), k + ' / ' + n)); });
+  });
+  t('spot checks', () => {
+    assert.strictEqual(P['BR|Mato Grosso'].cap.n, 'Cuiabá');
+    assert.strictEqual(P['RU|Sverdlovsk Oblast'].cap.n, 'Yekaterinburg');
+    assert.strictEqual(P['CN|Liaoning'].cap.n, 'Shenyang');
+    assert.strictEqual(P['AR|Río Negro'].cap.n, 'Viedma');
+    assert.ok(P['IN|Karnataka'].nb.includes('Goa'));
+  });
 }
 
 if (failed) { console.log('\n' + failed + ' failed'); process.exit(1); }

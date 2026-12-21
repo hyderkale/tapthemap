@@ -7,6 +7,7 @@
   var $ = function (s) { return document.querySelector(s); };
   var esc = Game.esc;
   var VIEWS = ['home', 'stats', 'log', 'settings'];
+  var Prov = window.TTMProvinces;
   var current = 'home';
 
   function show(view) {
@@ -14,6 +15,8 @@
     VIEWS.forEach(function (v) { $('#' + v).hidden = v !== view; });
     document.querySelectorAll('#nav button').forEach(function (b) { b.classList.toggle('active', b.dataset.view === view); });
     $('#nav').hidden = false;
+    if (view !== 'provinces') Prov.leave();
+    if (view === 'provinces') { Prov.enter(); return; }
     if (view === 'home') { renderHome(); Globe.resume(); Globe.autoRotate(true); }
     else { Globe.autoRotate(false); Globe.pause(); }
     if (view === 'stats') window.TTMStats.render();
@@ -24,6 +27,7 @@
   }
 
   function play(mode, opts) {
+    Prov.leave();
     VIEWS.forEach(function (v) { $('#' + v).hidden = true; });
     $('#summary').hidden = true;
     $('#nav').hidden = true;
@@ -119,13 +123,14 @@
   function start() {
     var webgl = (function () { try { var c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch (e) { return false; } })();
     if (!webgl) { $('#nogl').hidden = false; return; }
-    Globe.init($('#globe'), Game.onTap);
+    Globe.init($('#globe'), function (lat, lng) { if (Prov.active()) Prov.onTap(lat, lng); else Game.onTap(lat, lng); });
     Globe.setBorders(!!Store.settings().borders);
     Globe.setGlow(!!Store.settings().islandGlow);
     $('#toggle-borders').classList.toggle('on', !!Store.settings().borders);
     window.TTMLog.init({ onPractice: function (ids) { play('srs', { seed: ids }); } });
     bind();
-    show('home');
+    Prov.init();
+    show(location.hash === '#provinces' ? 'provinces' : 'home');
     document.body.classList.add('ready');
   }
 

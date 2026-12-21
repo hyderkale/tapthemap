@@ -57,7 +57,9 @@
   var regions = null;
   function R() {
     if (!regions && window.TTM_REGIONS) {
-      regions = new G.Regions(topojson.feature(window.TTM_REGIONS, window.TTM_REGIONS.objects.r).features);
+      var rf = topojson.feature(window.TTM_REGIONS, window.TTM_REGIONS.objects.r).features;
+      regions = new G.Regions(rf);
+      regions.features = rf;
     }
     return regions;
   }
@@ -76,8 +78,10 @@
     if (d.kind === 'tap') e = el_('div', 'pin pin-tap');
     else if (d.kind === 'pending') e = el_('div', 'pin pin-pending');
     else if (d.kind === 'target') e = el_('div', 'pin pin-target');
-    else e = el_('div', 'ref-label', '<span class="dot"></span><span class="txt"></span>');
-    if (d.kind === 'ref') e.querySelector('.txt').textContent = d.label;
+    else if (d.kind === 'plabel') e = el_('div', 'prov-label', '<span class="txt"></span>');
+    else e = el_('div', 'ref-label' + (d.kind === 'cap' ? ' cap-label' : ''), '<span class="dot"></span><span class="txt"></span>');
+    if (d.kind === 'ref' || d.kind === 'cap' || d.kind === 'plabel') e.querySelector('.txt').textContent = d.label;
+    if (d.kind === 'plabel') { d.el = e; e.classList.toggle('sel', !!d.sel); e.classList.toggle('bad', !!d.bad); }
     return e;
   }
 
@@ -530,12 +534,28 @@
   // [lng, lat] polylines. Cuts along the 180° meridian (Russia, Fiji) are not
   // borders, so a ring is split there into open lines.
   function outlineLines(geom) {
-    var polys = geom.type === 'Polygon' ? [geom.coordinates] : geom.type === 'MultiPolygon' ? geom.coordinates : [];
+    var polys = geom.type === 'Polygon' ? [geom.coordinates] : geom.type === 'MultiPolygon' ? geom.coordinates :
+      geom.type === 'LineString' ? [[geom.coordinates]] : geom.type === 'MultiLineString' ? [geom.coordinates] : [];
+    var open = /LineString$/.test(geom.type);
     var lines = [];
     polys.forEach(function (poly) {
       poly.forEach(function (ring) {
         var n = ring.length;
-        if (n > 1 && ring[0][0] === ring[n - 1][0] && ring[0][1] === ring[n - 1][1]) n--;
+        var shut = n > 1 && ring[0][0] === ring[n - 1][0] && ring[0][1] === ring[n - 1][1];
+        if (open && !shut) {
+          // A border segment of a mesh: split it wherever it runs along the 180° cut.
+          var part = [ring[0]];
+          for (var q = 1; q < n; q++) {
+            if (Math.abs(ring[q - 1][0]) > 179.99 && Math.abs(ring[q][0]) > 179.99) {
+              if (part.length > 1) lines.push({ pts: part, closed: false });
+              part = [];
+            }
+            part.push(ring[q]);
+          }
+          if (part.length > 1) lines.push({ pts: part, closed: false });
+          return;
+        }
+        if (shut) n--;
         if (n < 2) return;
         var seam = function (i) { var a = ring[i], b = ring[(i + 1) % n]; return Math.abs(a[0]) > 179.99 && Math.abs(b[0]) > 179.99; };
         var start = -1;
@@ -676,6 +696,217 @@
     outlineObjs = []; fillMats = [];
   }
 
+  // ── Atlas: every province of the chosen countries, for the Provinces tab ──
+  // Tinted fills (neighbours never share a tint), thin white province borders,
+  // a stronger line round each country, and name labels that appear as you
+  // zoom in (bigger provinces first, never overlapping). Highlights (the
+  // province you picked, or a quiz answer) go on top with the reveal's styles.
+  var ATLAS_TINTS = ['#4be3a2', '#ffc24b', '#5aa9ff', '#ff8fa3', '#c59bff', '#7ee0e0', '#f2f27a'];
+  var ATLAS_LINE = {
+    inner: { color: '#ffffff', width: 1.3, halo: 3.6, opacity: 0.8 },
+    outer: { color: '#fff4c8', width: 2.4, halo: 5.5, opacity: 0.95 }
+  };
+  var HIGHLIGHT = {
+    gold: { line: OUTLINE.region, fill: '#ffd400', op: 0.34 },
+    green: { line: OUTLINE.country, fill: '#4be3a2', op: 0.34 },
+    red: { line: OUTLINE.wrongRegion, fill: '#ff6b6b', op: 0.3 }
+  };
+  var atlas = null;   // { isos, fills, polys, lineObjs, labels, showLabels, hl: { polys, objs }, marks }
+  var tintMats = {};
+
+  function tintMaterial(color, opacity) {
+    var k = color + opacity;
+    if (!tintMats[k]) {
+      var kit = outlineKit();
+      if (!kit) return null;
+      tintMats[k] = revealMaterial(kit, FILL_VS, FILL_FS, 'ttm-fill', {
+        uRadius: { value: globe.getGlobeRadius() }, uColor: { value: hexRgb(color) }, uOpacity: { value: opacity }
+      });
+    }
+    return tintMats[k];
+  }
+
+  function ribbon(geom, style, bucket, order) {
+    var kit = outlineKit();
+    if (!kit || !geom) return;
+    var geo = outlineGeometry(kit, geom, OUTLINE_ALT);
+    if (!geo) return;
+    var halo = outlineMesh(kit, geo, style.halo, style.halo * 0.3, '#05080c', 0.5, 0);
+    var line = outlineMesh(kit, geo, style.width, 1, style.color, style.opacity == null ? 1 : style.opacity, order);
+    globe.scene().add(halo);
+    globe.scene().add(line);
+    bucket.push(halo, line);
+  }
+  function dropObjs(list) {
+    var geos = [];
+    list.forEach(function (o) {
+      if (o.parent) o.parent.remove(o);
+      if (geos.indexOf(o.geometry) < 0) geos.push(o.geometry);
+      o.material.dispose();
+    });
+    geos.forEach(function (g) { g.dispose(); });
+  }
+
+  // Greedy colouring over the shared-border graph: no two neighbours alike.
+  function tintIndex(geoms) {
+    var nb = topojson.neighbors(geoms), col = [];
+    var order = geoms.map(function (g, i) { return i; }).sort(function (a, b) { return nb[b].length - nb[a].length; });
+    order.forEach(function (i) {
+      var used = {};
+      nb[i].forEach(function (j) { if (col[j] != null) used[col[j]] = true; });
+      var c = 0;
+      while (used[c]) c++;
+      col[i] = (c + i % 2 * 3) % ATLAS_TINTS.length;   // vary the start so big maps aren't two-tone
+      if (nb[i].some(function (j) { return col[j] === col[i]; })) col[i] = c;
+    });
+    return col;
+  }
+
+  /*
+   * showAtlas({ isos: ['BR', ...], fills: true, labels: true, info: TTM_PROVINCES })
+   * Replaces any atlas already shown.
+   */
+  function showAtlas(o) {
+    clearAtlas();
+    clearMarks();
+    var topo = window.TTM_REGIONS;
+    if (!topo || !R()) return;
+    var all = topo.objects.r.geometries;
+    var pick = all.filter(function (g) { return o.isos.indexOf(g.properties.c) >= 0; });
+    var feats = R().features.filter(function (f) { return o.isos.indexOf(f.properties.c) >= 0; });
+    var col = tintIndex(pick);
+    var info = o.info || {};
+    atlas = { isos: o.isos.slice(), fills: o.fills !== false, polys: [], lineObjs: [], labels: [], showLabels: o.labels !== false,
+      hl: { polys: [], objs: [] }, marks: [], feats: feats };
+    feats.forEach(function (f, i) {
+      atlas.polys.push({ type: 'Feature', geometry: f.geometry, properties: f.properties, __alt: OUTLINE_ALT,
+        __tint: ATLAS_TINTS[col[i]] });
+      var k = f.properties.c + '|' + f.properties.n, inf = info[k];
+      if (inf && inf.l) atlas.labels.push({ kind: 'plabel', key: k, label: f.properties.n, lat: inf.l[1], lng: inf.l[0], size: Math.sqrt(inf.a || 1) });
+    });
+    atlas.labels.sort(function (a, b) { return b.size - a.size; });
+    var coll = { type: 'GeometryCollection', geometries: pick };
+    ribbon(topojson.mesh(topo, coll, function (a, b) { return a !== b; }), ATLAS_LINE.inner, atlas.lineObjs, 1);
+    ribbon(topojson.mesh(topo, coll, function (a, b) { return a === b; }), ATLAS_LINE.outer, atlas.lineObjs, 1);
+    drawAtlasPolys();
+    drawAtlasMarks();
+    if (!labelRaf) labelRaf = requestAnimationFrame(labelLoop);
+  }
+
+  function drawAtlasPolys() {
+    if (!atlas) return;
+    var polys = [];
+    if (atlas.fills) atlas.polys.forEach(function (p) { p.__capMat = tintMaterial(p.__tint, 0.3); polys.push(p); });
+    atlas.hl.polys.forEach(function (p) { polys.push(p); });
+    globe.polygonCapMaterial(function (f) { return f.__capMat; }).polygonsData(polys);
+  }
+  function drawAtlasMarks() {
+    if (!atlas) return;
+    globe.htmlElementsData((atlas.showLabels || atlas.hl.labels ? atlas.labels : []).concat(atlas.marks));
+    lastLabelPov = null;
+  }
+
+  /*
+   * highlight([{ feature, style: 'gold' | 'green' | 'red', label?: true }], marks?)
+   * marks: extra pins, e.g. [{ kind: 'cap', lat, lng, label }]. Pass [] to clear.
+   */
+  function highlight(list, marks, rings) {
+    if (!atlas) return;
+    dropObjs(atlas.hl.objs);
+    atlas.hl = { polys: [], objs: [], keys: {} };
+    (list || []).forEach(function (h) {
+      var st = HIGHLIGHT[h.style] || HIGHLIGHT.gold;
+      var f = h.feature;
+      atlas.hl.polys.push({ type: 'Feature', geometry: f.geometry, properties: {}, __alt: OUTLINE_ALT, __capMat: tintMaterial(st.fill, st.op) });
+      ribbon(f.geometry, st.line, atlas.hl.objs, st.line.order + 1);
+      atlas.hl.keys[f.properties.c + '|' + f.properties.n] = h.style;
+    });
+    atlas.hl.labels = list && list.some(function (h) { return h.label; });
+    atlas.labels.forEach(function (l) { var s = atlas.hl.keys[l.key]; l.sel = !!s; l.bad = s === 'red'; if (l.el) { l.el.classList.toggle('sel', l.sel); l.el.classList.toggle('bad', l.bad); } });
+    atlas.marks = marks || [];
+    globe.ringsData(rings || []);
+    drawAtlasPolys();
+    drawAtlasMarks();
+  }
+
+  function setAtlasOptions(o) {
+    if (!atlas) return;
+    if (o.fills != null && o.fills !== atlas.fills) { atlas.fills = !!o.fills; drawAtlasPolys(); }
+    if (o.labels != null && o.labels !== atlas.showLabels) { atlas.showLabels = !!o.labels; drawAtlasMarks(); }
+    if (o.lines != null) atlas.lineObjs.forEach(function (m) { m.visible = !!o.lines; });
+  }
+
+  function clearAtlas() {
+    if (!atlas) return;
+    dropObjs(atlas.lineObjs);
+    dropObjs(atlas.hl.objs);
+    atlas = null;
+    globe.polygonsData([]).htmlElementsData([]).ringsData([]);
+  }
+
+  // Labels: shown once a province is big enough on screen, then placed largest first, skipping any that would overlap
+  // one already placed. A picked province is always named. Rechecked a few
+  // times a second while the camera moves.
+  var labelRaf = null, lastLabelPov = null, lastLabelAt = 0;
+  var EARTH_KM = 6371;
+  function labelLoop(now) {
+    if (!atlas) { labelRaf = null; return; }
+    labelRaf = requestAnimationFrame(labelLoop);
+    if (now - lastLabelAt < 120) return;
+    var pov = globe.pointOfView();
+    var key = pov.lat.toFixed(3) + ',' + pov.lng.toFixed(3) + ',' + pov.altitude.toFixed(4) + ',' + el.clientWidth;
+    if (key === lastLabelPov && now - lastLabelAt < 600) return;
+    lastLabelPov = key;
+    lastLabelAt = now;
+    // A province's rough size in screen pixels: shown from about 38 px across.
+    var kmPerPx = 2 * pov.altitude * Math.tan(25 * Math.PI / 180) * EARTH_KM / Math.max(1, el.clientHeight);
+    var minSize = 38 * kmPerPx;
+    var taken = [];
+    var list = atlas.labels.filter(function (l) { return l.el; });
+    // Picked ones first so they always win a clash.
+    list.sort(function (a, b) { return (b.sel ? 1 : 0) - (a.sel ? 1 : 0); });
+    el.querySelectorAll('.ref-label').forEach(function (n) { taken.push(n.getBoundingClientRect()); });
+    list.forEach(function (l) {
+      var t = l.el.firstChild;
+      var want = l.sel || (atlas.showLabels && l.size >= minSize);
+      if (!want) { t.style.visibility = 'hidden'; return; }
+      t.style.visibility = '';
+      var r = t.getBoundingClientRect();
+      if (!r.width) return;   // behind the globe
+      var clash = !l.sel && taken.some(function (x) { return hits(r, x); });
+      t.style.visibility = clash ? 'hidden' : '';
+      if (!clash) taken.push(r);
+    });
+  }
+
+  // The province at a point, among the atlas countries (or the given ones).
+  function provinceAt(lat, lng, isos, nearKm) {
+    var reg = R();
+    if (!reg) return null;
+    var list = isos || (atlas ? atlas.isos : Object.keys(reg.idx));
+    for (var i = 0; i < list.length; i++) {
+      var hit = reg.at(list[i], lat, lng);
+      if (hit) return hit;
+    }
+    if (nearKm) for (var j = 0; j < list.length; j++) {
+      var near = reg.at(list[j], lat, lng, nearKm);
+      if (near) return near;
+    }
+    return null;
+  }
+  function provinceFeature(iso, name) {
+    var reg = R();
+    var ix = reg && reg.idx[iso];
+    var it = ix && ix.byId(name);
+    return it ? it.feature : null;
+  }
+
+  function flyTo(lat, lng, alt, ms) {
+    zoomGoal = null;
+    globe.controls().autoRotate = false;
+    globe.pointOfView({ lat: lat, lng: lng, altitude: alt == null ? globe.pointOfView().altitude : alt }, ms == null ? 900 : ms);
+  }
+
   // ── Round visuals ──
   function clearMarks() {
     revealing = false;
@@ -792,6 +1023,16 @@
     regionAt: regionAt,
     placeRegion: placeRegion,
     countryNear: function (lat, lng, km) { features(); var hit = countryIndex.lookupNear(lat, lng, km); return hit ? hit.id : null; },
+    showAtlas: showAtlas,
+    clearAtlas: clearAtlas,
+    highlight: highlight,
+    setAtlasOptions: setAtlasOptions,
+    provinceAt: provinceAt,
+    provinceFeature: provinceFeature,
+    provinceNear: function (iso, name, lat, lng, km) { var ix = R() && R().idx[iso]; return !!(ix && ix.containsNear(name, lat, lng, km)); },
+    flyTo: flyTo,
+    pointOfView: function () { return globe.pointOfView(); },
+    screenToLatLng: function (cx, cy) { var r = el.getBoundingClientRect(); return globe.toGlobeCoords(cx - r.left, cy - r.top); },
     autoRotate: function (on) { var c = globe.controls(); c.autoRotate = !!on; c.autoRotateSpeed = 0.35; },
     pause: function () { globe.pauseAnimation(); },
     resume: function () { globe.resumeAnimation(); },
