@@ -12,6 +12,8 @@
   'use strict';
   var Globe = window.TTMGlobe, Store = window.TTMStore, G = window.TTMGeo;
   var INFO = window.TTM_PROVINCES || {};
+  // Times each province was the answer in MapTap's daily game over a year of past days.
+  var MT = window.TTM_MAPTAP_PROVINCES || null;
   var $ = function (s) { return document.querySelector(s); };
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
 
@@ -75,19 +77,26 @@
   function countryName(iso) { return BY_ISO[iso] ? BY_ISO[iso].n : iso; }
   function fullCountry(iso) { return iso === 'US' ? 'the USA' : iso === 'GB' ? 'the UK' : countryName(iso); }
 
+  // The "MapTap only" filter (on by default): show and quiz just the provinces
+  // MapTap has used. null when it's off.
+  function only() { return MT && Store.settings().provMaptap ? MT.n : null; }
   var keysCache = {};
-  function provincesOf(iso) {
+  function allOf(iso) {
     if (!keysCache[iso]) {
       keysCache[iso] = Object.keys(INFO).filter(function (k) { return isoOf(k) === iso && !SKIP[k]; })
         .sort(function (a, b) { return nameOf(a).localeCompare(nameOf(b)); });
     }
     return keysCache[iso];
   }
+  function provincesOf(iso) {
+    var f = only();
+    return f ? allOf(iso).filter(function (k) { return f[k]; }) : allOf(iso);
+  }
   function learnedCount(iso) {
     return provincesOf(iso).filter(function (k) { var r = Store.prov(k); return r && r.b >= Store.PROV_LEARNED; }).length;
   }
   function sizeRank(k) {
-    var list = provincesOf(isoOf(k)).slice().sort(function (a, b) { return INFO[b].a - INFO[a].a; });
+    var list = allOf(isoOf(k)).slice().sort(function (a, b) { return INFO[b].a - INFO[a].a; });
     return list.indexOf(k) + 1;
   }
   function fmtArea(a) {
@@ -142,7 +151,7 @@
     if (m === 'explore') {
       Q = null;
       $('#pv-prompt').hidden = true;
-      Globe.showAtlas({ isos: ALL_ISOS, info: INFO, fills: opts.fills, labels: opts.labels });
+      drawExplore();
       renderChips();
       if (sel) select(sel, false); else renderExplore();
       if (fly && country !== 'ALL') flyCountry(country);
@@ -151,6 +160,10 @@
       renderChips();
       startQuiz();
     }
+  }
+
+  function drawExplore() {
+    Globe.showAtlas({ isos: ALL_ISOS, first: country === 'ALL' ? 'BR' : country, only: only(), info: INFO, fills: opts.fills, labels: opts.labels });
   }
 
   function flyCountry(iso, ms) {
@@ -211,6 +224,7 @@
     if (mode === 'explore') {
       country = c;
       sel = null;
+      if (c !== 'ALL') Globe.readyCountry(c);
       Globe.highlight([], []);
       renderChips();
       renderExplore();
@@ -230,7 +244,8 @@
     var card = $('#pv-card');
     var c = country !== 'ALL' ? BY_ISO[country] : null;
     if (!sel) {
-      var head = c ? '<h3>' + esc(c.n) + ' <span class="muted">' + provincesOf(c.c).length + ' ' + esc(PLURAL[WORD[c.c]] || WORD[c.c] + 's') + '</span></h3>' +
+      var count = c && (only() ? provincesOf(c.c).length + ' of ' : '') + allOf(c.c).length + ' ' + (PLURAL[WORD[c.c]] || WORD[c.c] + 's');
+      var head = c ? '<h3>' + esc(c.n) + ' <span class="muted">' + esc(count) + (only() ? ' used by MapTap' : '') + '</span></h3>' +
         '<p class="pv-hint">Tap any ' + esc(WORD[c.c]) + ' to see its name, capital and neighbours. ' + learnedCount(c.c) + ' learned so far in the quizzes.</p>' :
         '<h3>Province explorer</h3><p class="pv-hint">Spin and zoom the globe: names appear as you get closer. Tap any province or state to see its capital and neighbours, or pick a country above.</p>';
       card.innerHTML = head + toolsRow(c);
@@ -248,6 +263,7 @@
       '<button class="btn tiny" id="pv-list-btn">☰ List</button>' +
       '<button class="btn tiny' + (opts.labels ? ' on' : '') + '" id="pv-labels" aria-pressed="' + opts.labels + '">Names</button>' +
       '<button class="btn tiny' + (opts.fills ? ' on' : '') + '" id="pv-fills" aria-pressed="' + opts.fills + '">Colours</button>' +
+      (MT ? '<button class="btn tiny' + (only() ? ' on' : '') + '" id="pv-only" aria-pressed="' + !!only() + '">MapTap only</button>' : '') +
       (c ? '<button class="btn tiny primary" id="pv-quizme">Quiz me on ' + esc(c.n) + '</button>' : '') +
       '</div>';
   }
@@ -255,6 +271,12 @@
     $('#pv-list-btn').onclick = openList;
     $('#pv-labels').onclick = function () { opts.labels = !opts.labels; Globe.setAtlasOptions({ labels: opts.labels }); renderExplore(); };
     $('#pv-fills').onclick = function () { opts.fills = !opts.fills; Globe.setAtlasOptions({ fills: opts.fills }); renderExplore(); };
+    if ($('#pv-only')) $('#pv-only').onclick = function () {
+      Store.setSetting('provMaptap', !only());
+      drawExplore();
+      renderChips();
+      if (sel) select(sel, false); else renderExplore();
+    };
     if (c && $('#pv-quizme')) $('#pv-quizme').onclick = function () { quizCountry = c.c; country = c.c; setMode('tap'); };
   }
 
@@ -264,11 +286,12 @@
     var rows = '';
     if (inf.cap) rows += '<div class="pv-row"><span class="pv-k">' + (inf.mc ? 'Main city' : 'Capital') + '</span><b class="pv-cap">★ ' + esc(inf.cap.n) + '</b></div>';
     rows += '<div class="pv-row"><span class="pv-k">Size</span><span>' + fmtArea(inf.a) +
-      (provincesOf(iso).indexOf(k) >= 0 ? ' <span class="muted">· ' + ordinal(sizeRank(k)) + ' largest of ' + provincesOf(iso).length + '</span>' : '') + '</span></div>';
+      (allOf(iso).indexOf(k) >= 0 ? ' <span class="muted">· ' + ordinal(sizeRank(k)) + ' largest of ' + allOf(iso).length + '</span>' : '') + '</span></div>';
+    if (MT) rows += '<div class="pv-row"><span class="pv-k">MapTap</span><span>' + (MT.n[k] ? 'The answer ' + times(MT.n[k]) : '<span class="muted">Not used') + ' in the past year' + (MT.n[k] ? '' : '</span>') + '</span></div>';
     if (inf.ci && inf.ci.length) rows += '<div class="pv-row"><span class="pv-k">Cities</span><span>' + inf.ci.map(esc).join(', ') + '</span></div>';
     if (inf.nb && inf.nb.length) {
       rows += '<div class="pv-row"><span class="pv-k">Borders</span><span class="pv-nbs">' + inf.nb.map(function (n) {
-        return '<button class="pv-nb" data-k="' + esc(iso + '|' + n) + '">' + esc(n) + '</button>';
+        return '<button class="pv-nb' + (only() && !only()[iso + '|' + n] ? ' off' : '') + '" data-k="' + esc(iso + '|' + n) + '">' + esc(n) + '</button>';
       }).join('') + '</span></div>';
     } else rows += '<div class="pv-row"><span class="pv-k">Borders</span><span class="muted">No other ' + esc(PLURAL[WORD[iso]] || 'provinces') + ' (' + (/island/i.test(k) || iso === 'ID' ? 'islands' : 'coast or foreign borders only') + ')</span></div>';
     if (rec) rows += '<div class="pv-row"><span class="pv-k">Quizzes</span><span>' + rec.ok + ' of ' + rec.n + ' right' + (rec.b >= Store.PROV_LEARNED ? ' · <span class="good">learned</span>' : '') + '</span></div>';
@@ -276,6 +299,7 @@
       '<h3 class="pv-name">' + esc(nameOf(k)) + '</h3>' +
       '<p class="pv-kind">' + esc(cap1(kind)) + ' of ' + esc(fullCountry(iso)) + '</p>' + rows;
   }
+  function times(n) { return n === 1 ? 'once' : n === 2 ? 'twice' : n + ' times'; }
   function cap1(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
   function ordinal(n) { return n === 1 ? 'the' : n + (n % 10 === 2 && n % 100 !== 12 ? 'nd' : n % 10 === 3 && n % 100 !== 13 ? 'rd' : n % 10 === 1 && n % 100 !== 11 ? 'st' : 'th'); }
 
@@ -297,6 +321,7 @@
     var isos = country === 'ALL' ? ALL_ISOS : [country];
     var html = '<div class="pv-list-head"><h2>' + (country === 'ALL' ? 'All provinces and states' : esc(BY_ISO[country].n)) + '</h2>' +
       '<button class="icon-btn" id="pv-list-x" aria-label="Close list">✕</button></div>' +
+      (only() ? '<p class="pv-hint">Only the ones MapTap used in the past year. Turn off <b>MapTap only</b> to list them all.</p>' : '') +
       '<input type="search" id="pv-search" placeholder="Search…" autocomplete="off">';
     isos.forEach(function (iso) {
       var keys = provincesOf(iso);
@@ -338,8 +363,10 @@
     var byBox = function (a, b) { return Store.prov(a).b - Store.prov(b).b || Store.prov(a).due - Store.prov(b).due; };
     due.sort(byBox);
     later.sort(byBox);
-    // New ones biggest first: the big shapes anchor the small ones.
-    fresh.sort(function (a, b) { return INFO[b].a - INFO[a].a; });
+    // New ones: the ones MapTap uses most first when filtered, then biggest
+    // first, as the big shapes anchor the small ones.
+    var f = only() || {};
+    fresh.sort(function (a, b) { return (f[b] || 0) - (f[a] || 0) || INFO[b].a - INFO[a].a; });
     var n = Math.min(SESSION, keys.length);
     var newSlots = Math.min(fresh.length, Math.max(3, n - due.length));
     var q = due.slice(0, n - newSlots).concat(fresh.slice(0, newSlots));
@@ -350,8 +377,7 @@
 
   function startQuiz(seed) {
     var iso = quizCountry;
-    Globe.showAtlas({ isos: [iso], info: INFO, fills: false, labels: false });
-    Globe.setAtlasOptions({ lines: opts.lines });
+    Globe.showAtlas({ isos: [iso], only: only(), info: INFO, fills: false, labels: false, lines: opts.lines });
     Q = { iso: iso, queue: seed ? shuffle(seed.slice()) : buildQueue(iso), idx: 0, right: 0, firstTry: {}, missed: [], answered: false, retried: {}, framed: false };
     $('#pv-list').hidden = true;
     nextQ();

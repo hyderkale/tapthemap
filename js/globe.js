@@ -57,9 +57,7 @@
   var regions = null;
   function R() {
     if (!regions && window.TTM_REGIONS) {
-      var rf = topojson.feature(window.TTM_REGIONS, window.TTM_REGIONS.objects.r).features;
-      regions = new G.Regions(rf);
-      regions.features = rf;
+      regions = new G.Regions(topojson.feature(window.TTM_REGIONS, window.TTM_REGIONS.objects.r).features);
     }
     return regions;
   }
@@ -78,10 +76,8 @@
     if (d.kind === 'tap') e = el_('div', 'pin pin-tap');
     else if (d.kind === 'pending') e = el_('div', 'pin pin-pending');
     else if (d.kind === 'target') e = el_('div', 'pin pin-target');
-    else if (d.kind === 'plabel') e = el_('div', 'prov-label', '<span class="txt"></span>');
     else e = el_('div', 'ref-label' + (d.kind === 'cap' ? ' cap-label' : ''), '<span class="dot"></span><span class="txt"></span>');
-    if (d.kind === 'ref' || d.kind === 'cap' || d.kind === 'plabel') e.querySelector('.txt').textContent = d.label;
-    if (d.kind === 'plabel') { d.el = e; e.classList.toggle('sel', !!d.sel); e.classList.toggle('bad', !!d.bad); }
+    if (d.kind === 'ref' || d.kind === 'cap') e.querySelector('.txt').textContent = d.label;
     return e;
   }
 
@@ -274,6 +270,7 @@
     if (alt !== camAlt) { camAlt = alt; fadeGlow(); fitArc(); }
     if (!baseMesh || !tileEngine) findParts();
     if (tileEngine) syncTiles();
+    atlasFrame(now);
     if (baseMesh) {
       var m = baseMesh.material;
       baseMesh.visible = true;
@@ -578,8 +575,14 @@
   // each knowing its neighbours so the vertex shader can mitre the joins.
   // Long edges are split to follow the sphere; the 50m data needs no thinning.
   function outlineGeometry(kit, geom, alt) {
+    var b = outlineBuilder(alt);
+    outlineLines(geom).forEach(b.add);
+    return b.done(kit);
+  }
+  // The same, a line at a time, so big maps can be built across several frames.
+  function outlineBuilder(alt) {
     var pos = [], prev = [], next = [], side = [], index = [];
-    outlineLines(geom).forEach(function (line) {
+    function add(line) {
       var pts = [], src = line.pts;
       for (var i = 0; i < src.length; i++) {
         pts.push(src[i]);
@@ -606,15 +609,18 @@
         var a0 = first + 2 * q, b0 = first + 2 * ((q + 1) % n);
         index.push(a0, a0 + 1, b0, a0 + 1, b0 + 1, b0);
       }
-    });
-    if (!pos.length) return null;
-    var g = new kit.Geometry();
-    g.setAttribute('position', new kit.Attr(new Float32Array(pos), 3));
-    g.setAttribute('prev', new kit.Attr(new Float32Array(prev), 3));
-    g.setAttribute('next', new kit.Attr(new Float32Array(next), 3));
-    g.setAttribute('side', new kit.Attr(new Float32Array(side), 1));
-    g.setIndex(index);
-    return g;
+    }
+    function done(kit) {
+      if (!pos.length) return null;
+      var g = new kit.Geometry();
+      g.setAttribute('position', new kit.Attr(new Float32Array(pos), 3));
+      g.setAttribute('prev', new kit.Attr(new Float32Array(prev), 3));
+      g.setAttribute('next', new kit.Attr(new Float32Array(next), 3));
+      g.setAttribute('side', new kit.Attr(new Float32Array(side), 1));
+      g.setIndex(index);
+      return g;
+    }
+    return { add: add, done: done };
   }
 
   function hexRgb(h) { var v = parseInt(h.slice(1), 16); return [(v >> 16 & 255) / 255, (v >> 8 & 255) / 255, (v & 255) / 255]; }
@@ -696,12 +702,17 @@
     outlineObjs = []; fillMats = [];
   }
 
-  // ── Atlas: every province of the chosen countries, for the Provinces tab ──
+  // ── Atlas: the provinces of the chosen countries, for the Provinces tab ──
   // Tinted fills (neighbours never share a tint), thin white province borders,
   // a stronger line round each country, and name labels that appear as you
   // zoom in (bigger provinces first, never overlapping). Highlights (the
   // province you picked, or a quiz answer) go on top with the reveal's styles.
+  //
+  // Speed: each country is one fill mesh and four line meshes, built once and
+  // then only shown or hidden. (globe.gl's own polygon layer makes a separate
+  // mesh for every island: over 5,000 draw calls a frame for these countries.)
   var ATLAS_TINTS = ['#4be3a2', '#ffc24b', '#5aa9ff', '#ff8fa3', '#c59bff', '#7ee0e0', '#f2f27a'];
+  var ATLAS_FILL = 0.3;
   var ATLAS_LINE = {
     inner: { color: '#ffffff', width: 1.3, halo: 3.6, opacity: 0.8 },
     outer: { color: '#fff4c8', width: 2.4, halo: 5.5, opacity: 0.95 }
@@ -711,31 +722,22 @@
     green: { line: OUTLINE.country, fill: '#4be3a2', op: 0.34 },
     red: { line: OUTLINE.wrongRegion, fill: '#ff6b6b', op: 0.3 }
   };
-  var atlas = null;   // { isos, fills, polys, lineObjs, labels, showLabels, hl: { polys, objs }, marks }
-  var tintMats = {};
+  var TINT_VS = FILL_VS.replace('varying float vVis;', 'attribute vec3 tint;\nvarying vec3 vTint;\nvarying float vVis;')
+    .replace('void main() {', 'void main() {\n  vTint = tint;');
+  var TINT_FS = FILL_FS.replace('uniform vec3 uColor;', 'varying vec3 vTint;').replace('uColor', 'vTint');
 
-  function tintMaterial(color, opacity) {
-    var k = color + opacity;
-    if (!tintMats[k]) {
-      var kit = outlineKit();
-      if (!kit) return null;
-      tintMats[k] = revealMaterial(kit, FILL_VS, FILL_FS, 'ttm-fill', {
-        uRadius: { value: globe.getGlobeRadius() }, uColor: { value: hexRgb(color) }, uOpacity: { value: opacity }
-      });
-    }
-    return tintMats[k];
-  }
+  var atlas = null;    // what's showing: { isos, only, fills, lines, labels, hl, marks, queue }
+  var chunks = {};     // built countries, by "BR|" (every province) or "BR|*" (filtered)
 
   function ribbon(geom, style, bucket, order) {
     var kit = outlineKit();
-    if (!kit || !geom) return;
-    var geo = outlineGeometry(kit, geom, OUTLINE_ALT);
+    if (kit && geom) ribbonMeshes(kit, outlineGeometry(kit, geom, OUTLINE_ALT), style, bucket, order);
+  }
+  function ribbonMeshes(kit, geo, style, bucket, order) {
     if (!geo) return;
     var halo = outlineMesh(kit, geo, style.halo, style.halo * 0.3, '#05080c', 0.5, 0);
     var line = outlineMesh(kit, geo, style.width, 1, style.color, style.opacity == null ? 1 : style.opacity, order);
-    globe.scene().add(halo);
-    globe.scene().add(line);
-    bucket.push(halo, line);
+    [halo, line].forEach(function (m) { m.frustumCulled = true; globe.scene().add(m); bucket.push(m); });
   }
   function dropObjs(list) {
     var geos = [];
@@ -756,127 +758,337 @@
       nb[i].forEach(function (j) { if (col[j] != null) used[col[j]] = true; });
       var c = 0;
       while (used[c]) c++;
-      col[i] = (c + i % 2 * 3) % ATLAS_TINTS.length;   // vary the start so big maps aren't two-tone
-      if (nb[i].some(function (j) { return col[j] === col[i]; })) col[i] = c;
+      var alt = (c + i % 2 * 3) % ATLAS_TINTS.length;   // vary the start so big maps aren't two-tone
+      col[i] = used[alt] ? c : alt;
     });
     return col;
   }
 
+  // The part of a ring (flat [x, y, x, y...]) on one side of the line x = at (axis 0)
+  // or y = at (axis 1).
+  function clipRing(ring, axis, at, side) {
+    var out = [], n = ring.length, px = ring[n - 2], py = ring[n - 1];
+    var pd = ((axis ? py : px) - at) * side;
+    for (var i = 0; i < n; i += 2) {
+      var x = ring[i], y = ring[i + 1], d = ((axis ? y : x) - at) * side;
+      if (d * pd < 0) {
+        var t = pd / (pd - d);   // the same number for either side, so the parts meet exactly
+        out.push(axis ? px + (x - px) * t : at, axis ? at : py + (y - py) * t);
+      }
+      if (d >= 0) out.push(x, y);
+      px = x; py = y; pd = d;
+    }
+    return out;
+  }
+
+  // Cut a polygon (list of flat rings, holes after the first) along every grid
+  // line that crosses it. Calls each(piece) for the parts.
+  var FILL_GRID = 4;   // degrees
+  function gridCut(rings, axis, each) {
+    var lo = Infinity, hi = -Infinity, r = rings[0];
+    for (var i = axis; i < r.length; i += 2) { lo = Math.min(lo, r[i]); hi = Math.max(hi, r[i]); }
+    lo = Math.floor(lo / FILL_GRID); hi = Math.ceil(hi / FILL_GRID);
+    if (hi - lo <= 1) { if (axis) each(rings); else gridCut(rings, 1, each); return; }
+    var at = Math.floor((lo + hi) / 2) * FILL_GRID;
+    [-1, 1].forEach(function (side) {
+      var part = rings.map(function (q) { return clipRing(q, axis, at, side); });
+      if (part[0].length < 6) return;
+      gridCut(part.filter(function (q) { return q.length >= 6; }), axis, each);
+    });
+  }
+
+  // Triangles covering a Polygon / MultiPolygon, appended to out.pos / out.index.
+  // Edges are split like the outlines' (1°), so the fill meets its outline. The
+  // inside is cut on a grid first: triangles running right across a big province
+  // are so thin that they fold over each other on the curve and tint streaks twice.
+  function fillTriangles(geom, out) {
+    var polys = geom.type === 'Polygon' ? [geom.coordinates] : geom.coordinates;
+    polys.forEach(function (poly) {
+      var rings = poly.map(function (ring) {
+        var flat = [], x = ring[0][0], n = ring.length;
+        for (var i = 0; i < n - 1; i++) {
+          var dl = ring[i + 1][0] - ring[i][0], y = ring[i][1], dp = ring[i + 1][1] - y;
+          if (dl > 180) dl -= 360; else if (dl < -180) dl += 360;   // across the date line
+          var steps = Math.max(1, Math.ceil(Math.max(Math.abs(dl), Math.abs(dp))));
+          for (var s = 0; s < steps; s++) flat.push(x + dl * s / steps, y + dp * s / steps);
+          x += dl;
+        }
+        return flat;
+      });
+      gridCut(rings, 0, function (part) {
+        var flat = [], holes = [], q;
+        part.forEach(function (r, k) {
+          if (k) holes.push(flat.length / 2);
+          for (q = 0; q < r.length; q++) flat.push(r[q]);
+        });
+        var tri = earcut.default(flat, holes.length ? holes : null), base = out.pos.length / 3;
+        for (q = 0; q < tri.length; q++) out.index.push(base + tri[q]);
+        for (q = 0; q < flat.length; q += 2) {
+          var p = globe.getCoords(flat[q + 1], flat[q], OUTLINE_ALT);
+          out.pos.push(p.x, p.y, p.z);
+        }
+      });
+    });
+  }
+
+  // One mesh from fillTriangles' output: tinted per vertex, or a single hex color.
+  function fillMesh(out, tint, color, opacity, order) {
+    var kit = outlineKit();
+    if (!kit || !out.index.length) return null;
+    var g = new kit.Geometry();
+    g.setAttribute('position', new kit.Attr(new Float32Array(out.pos), 3));
+    if (tint) g.setAttribute('tint', new kit.Attr(new Float32Array(tint), 3));
+    g.setIndex(out.index);
+    var u = { uRadius: { value: globe.getGlobeRadius() }, uOpacity: { value: opacity } };
+    if (!tint) u.uColor = { value: hexRgb(color) };
+    var m = new kit.Mesh(g, tint ? revealMaterial(kit, TINT_VS, TINT_FS, 'ttm-tint', u) : revealMaterial(kit, FILL_VS, FILL_FS, 'ttm-fill', u));
+    m.renderOrder = order;
+    globe.scene().add(m);
+    return m;
+  }
+
+  // A country's meshes. `only` (a map of "BR|Bahia" keys) keeps just those
+  // provinces' fills and borders; the country's own outline is always whole.
+  // Built as a list of small steps, run a few milliseconds a frame by
+  // atlasFrame, or all at once by finishChunk when the country is wanted now.
+  function chunkKey(iso, only) { return iso + '|' + (only ? '*' : ''); }
+  function chunkFor(iso, only) {
+    var key = chunkKey(iso, only);
+    if (chunks[key]) return chunks[key];
+    var ch = chunks[key] = { fill: null, lines: [], all: [], steps: [] };
+    var topo = window.TTM_REGIONS, kit = outlineKit();
+    var geoms = topo.objects.r.geometries.filter(function (g) { return g.properties.c === iso; });
+    var feats = R().idx[iso].items.map(function (it) { return it.feature; });   // same order as geoms
+    var coll = { type: 'GeometryCollection', geometries: geoms };
+    var shown = function (p) { return !only || only[p.c + '|' + p.n]; };
+    function lines(filter, style) {
+      ch.steps.push(function () {
+        var todo = outlineLines(topojson.mesh(topo, coll, filter)), b = outlineBuilder(OUTLINE_ALT), more = [];
+        for (var i = 0; i < todo.length; i += 25) more.push(todo.slice(i, i + 25));
+        ch.steps = more.map(function (part) { return function () { part.forEach(b.add); }; })
+          .concat(function () { ribbonMeshes(kit, b.done(kit), style, ch.lines, 1); }, ch.steps);
+      });
+    }
+    lines(function (a, b) { return a !== b && (shown(a.properties) || shown(b.properties)); }, ATLAS_LINE.inner);
+    lines(function (a, b) { return a === b; }, ATLAS_LINE.outer);
+    var out = { pos: [], index: [] }, tint = [], col;
+    ch.steps.push(function () { col = tintIndex(geoms); });
+    feats.forEach(function (f, i) {
+      if (shown(f.properties)) ch.steps.push(function () {
+        fillTriangles(f.geometry, out);
+        var c = hexRgb(ATLAS_TINTS[col[i]]);
+        while (tint.length < out.pos.length) tint.push(c[0], c[1], c[2]);
+      });
+    });
+    ch.steps.push(function () {
+      ch.fill = fillMesh(out, tint, null, ATLAS_FILL, 40);
+      ch.all = ch.lines.concat(ch.fill ? [ch.fill] : []);
+      ch.all.forEach(function (m) { m.visible = false; if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere(); });
+    });
+    return ch;
+  }
+  function runSteps(ch, ms) {
+    var end = performance.now() + ms;
+    while (ch.steps.length && performance.now() < end) ch.steps.shift()();
+    return !ch.steps.length;
+  }
+  function finishChunk(iso, only) { runSteps(chunkFor(iso, only), Infinity); }
+
   /*
-   * showAtlas({ isos: ['BR', ...], fills: true, labels: true, info: TTM_PROVINCES })
-   * Replaces any atlas already shown.
+   * showAtlas({ isos: ['BR', ...], first: 'BR', only: { 'BR|Bahia': .. } | null,
+   *             fills: true, lines: true, labels: true, info: TTM_PROVINCES })
+   * Replaces any atlas already shown. `first` is drawn at once; the other
+   * countries follow one at a time, so opening the tab never stalls.
    */
   function showAtlas(o) {
+    if (!window.TTM_REGIONS || !R()) return;
     clearAtlas();
     clearMarks();
-    var topo = window.TTM_REGIONS;
-    if (!topo || !R()) return;
-    var all = topo.objects.r.geometries;
-    var pick = all.filter(function (g) { return o.isos.indexOf(g.properties.c) >= 0; });
-    var feats = R().features.filter(function (f) { return o.isos.indexOf(f.properties.c) >= 0; });
-    var col = tintIndex(pick);
-    var info = o.info || {};
-    atlas = { isos: o.isos.slice(), fills: o.fills !== false, polys: [], lineObjs: [], labels: [], showLabels: o.labels !== false,
-      hl: { polys: [], objs: [] }, marks: [], feats: feats };
-    feats.forEach(function (f, i) {
-      atlas.polys.push({ type: 'Feature', geometry: f.geometry, properties: f.properties, __alt: OUTLINE_ALT,
-        __tint: ATLAS_TINTS[col[i]] });
-      var k = f.properties.c + '|' + f.properties.n, inf = info[k];
-      if (inf && inf.l) atlas.labels.push({ kind: 'plabel', key: k, label: f.properties.n, lat: inf.l[1], lng: inf.l[0], size: Math.sqrt(inf.a || 1) });
-    });
-    atlas.labels.sort(function (a, b) { return b.size - a.size; });
-    var coll = { type: 'GeometryCollection', geometries: pick };
-    ribbon(topojson.mesh(topo, coll, function (a, b) { return a !== b; }), ATLAS_LINE.inner, atlas.lineObjs, 1);
-    ribbon(topojson.mesh(topo, coll, function (a, b) { return a === b; }), ATLAS_LINE.outer, atlas.lineObjs, 1);
-    drawAtlasPolys();
-    drawAtlasMarks();
-    if (!labelRaf) labelRaf = requestAnimationFrame(labelLoop);
+    // Opened straight at #provinces the globe may not have drawn yet: try again next frame.
+    if (!outlineKit()) { waiting = o; return; }
+    var first = o.first && o.isos.indexOf(o.first) >= 0 ? o.first : o.isos[0];
+    atlas = { isos: o.isos.slice(), only: o.only || null, fills: o.fills !== false, lines: o.lines !== false, showLabels: o.labels !== false,
+      hl: { objs: [], keys: {} }, marks: [], queue: o.isos.filter(function (c) { return c !== first; }), nextAt: performance.now() + 1100 };
+    finishChunk(first, atlas.only);
+    makeLabels(o.info || {});
+    globe.scene().onAfterRender = placeLabels;   // in step with the camera of the frame just drawn
+    labelsDirty = true;
   }
 
-  function drawAtlasPolys() {
+  // Each frame: spend up to 4 ms on the next waiting country (once the opening
+  // flight is over), and show only the countries that are on this side of the globe.
+  var waiting = null;
+  function atlasFrame(now) {
+    if (waiting && outlineKit()) showAtlas(waiting);
     if (!atlas) return;
-    var polys = [];
-    if (atlas.fills) atlas.polys.forEach(function (p) { p.__capMat = tintMaterial(p.__tint, 0.3); polys.push(p); });
-    atlas.hl.polys.forEach(function (p) { polys.push(p); });
-    globe.polygonCapMaterial(function (f) { return f.__capMat; }).polygonsData(polys);
+    if (atlas.queue.length && now >= atlas.nextAt) {
+      if (runSteps(chunkFor(atlas.queue[0], atlas.only), 4)) atlas.queue.shift();
+    }
+    var cam = globe.camera().position, len = cam.length(), R0 = globe.getGlobeRadius();
+    atlas.isos.forEach(function (c) {
+      var ch = chunks[chunkKey(c, atlas.only)];
+      if (!ch) return;
+      ch.all.forEach(function (m) {
+        var s = m.geometry.boundingSphere;
+        var near = s.center.dot(cam) + s.radius * len > R0 * R0;
+        m.visible = near && (m === ch.fill ? atlas.fills : atlas.lines);
+      });
+    });
   }
-  function drawAtlasMarks() {
+  // A country about to be flown to: draw it now if it's still waiting.
+  function readyCountry(iso) {
     if (!atlas) return;
-    globe.htmlElementsData((atlas.showLabels || atlas.hl.labels ? atlas.labels : []).concat(atlas.marks));
-    lastLabelPov = null;
+    var i = atlas.queue.indexOf(iso);
+    if (i >= 0) atlas.queue.splice(i, 1);
+    if (atlas.isos.indexOf(iso) >= 0) finishChunk(iso, atlas.only);
+    atlas.nextAt = performance.now() + 1100;
   }
 
   /*
-   * highlight([{ feature, style: 'gold' | 'green' | 'red', label?: true }], marks?)
+   * highlight([{ feature, style: 'gold' | 'green' | 'red', label?: true }], marks?, rings?)
    * marks: extra pins, e.g. [{ kind: 'cap', lat, lng, label }]. Pass [] to clear.
    */
   function highlight(list, marks, rings) {
     if (!atlas) return;
     dropObjs(atlas.hl.objs);
-    atlas.hl = { polys: [], objs: [], keys: {} };
+    atlas.hl = { objs: [], keys: {} };
     (list || []).forEach(function (h) {
       var st = HIGHLIGHT[h.style] || HIGHLIGHT.gold;
-      var f = h.feature;
-      atlas.hl.polys.push({ type: 'Feature', geometry: f.geometry, properties: {}, __alt: OUTLINE_ALT, __capMat: tintMaterial(st.fill, st.op) });
-      ribbon(f.geometry, st.line, atlas.hl.objs, st.line.order + 1);
-      atlas.hl.keys[f.properties.c + '|' + f.properties.n] = h.style;
+      var out = { pos: [], index: [] };
+      fillTriangles(h.feature.geometry, out);
+      var m = fillMesh(out, null, st.fill, st.op, 45);
+      if (m) atlas.hl.objs.push(m);
+      ribbon(h.feature.geometry, st.line, atlas.hl.objs, st.line.order + 1);
+      if (h.label) atlas.hl.keys[h.feature.properties.c + '|' + h.feature.properties.n] = h.style;
     });
-    atlas.hl.labels = list && list.some(function (h) { return h.label; });
-    atlas.labels.forEach(function (l) { var s = atlas.hl.keys[l.key]; l.sel = !!s; l.bad = s === 'red'; if (l.el) { l.el.classList.toggle('sel', l.sel); l.el.classList.toggle('bad', l.bad); } });
     atlas.marks = marks || [];
-    globe.ringsData(rings || []);
-    drawAtlasPolys();
-    drawAtlasMarks();
+    // Unchanged layers are left alone: handing globe.gl new data costs a pass over it.
+    if (atlas.marks.length || globe.htmlElementsData().length) globe.htmlElementsData(atlas.marks);
+    if ((rings && rings.length) || globe.ringsData().length) globe.ringsData(rings || []);
+    labelsDirty = true;
   }
 
   function setAtlasOptions(o) {
     if (!atlas) return;
-    if (o.fills != null && o.fills !== atlas.fills) { atlas.fills = !!o.fills; drawAtlasPolys(); }
-    if (o.labels != null && o.labels !== atlas.showLabels) { atlas.showLabels = !!o.labels; drawAtlasMarks(); }
-    if (o.lines != null) atlas.lineObjs.forEach(function (m) { m.visible = !!o.lines; });
+    if (o.fills != null) atlas.fills = !!o.fills;
+    if (o.lines != null) atlas.lines = !!o.lines;
+    if (o.labels != null) { atlas.showLabels = !!o.labels; labelsDirty = true; }
   }
 
   function clearAtlas() {
+    waiting = null;
     if (!atlas) return;
-    dropObjs(atlas.lineObjs);
     dropObjs(atlas.hl.objs);
+    Object.keys(chunks).forEach(function (k) { chunks[k].all.forEach(function (m) { m.visible = false; }); });
     atlas = null;
-    globe.polygonsData([]).htmlElementsData([]).ringsData([]);
+    globe.scene().onAfterRender = function () {};
+    if (labelBox) labelBox.style.display = 'none';
+    globe.htmlElementsData([]).ringsData([]);
   }
 
-  // Labels: shown once a province is big enough on screen, then placed largest first, skipping any that would overlap
-  // one already placed. A picked province is always named. Rechecked a few
-  // times a second while the camera moves.
-  var labelRaf = null, lastLabelPov = null, lastLabelAt = 0;
-  var EARTH_KM = 6371;
-  function labelLoop(now) {
-    if (!atlas) { labelRaf = null; return; }
-    labelRaf = requestAnimationFrame(labelLoop);
-    if (now - lastLabelAt < 120) return;
-    var pov = globe.pointOfView();
-    var key = pov.lat.toFixed(3) + ',' + pov.lng.toFixed(3) + ',' + pov.altitude.toFixed(4) + ',' + el.clientWidth;
-    if (key === lastLabelPov && now - lastLabelAt < 600) return;
-    lastLabelPov = key;
-    lastLabelAt = now;
-    // A province's rough size in screen pixels: shown from about 38 px across.
-    var kmPerPx = 2 * pov.altitude * Math.tan(25 * Math.PI / 180) * EARTH_KM / Math.max(1, el.clientHeight);
-    var minSize = 38 * kmPerPx;
-    var taken = [];
-    var list = atlas.labels.filter(function (l) { return l.el; });
-    // Picked ones first so they always win a clash.
-    list.sort(function (a, b) { return (b.sel ? 1 : 0) - (a.sel ? 1 : 0); });
-    el.querySelectorAll('.ref-label').forEach(function (n) { taken.push(n.getBoundingClientRect()); });
-    list.forEach(function (l) {
-      var t = l.el.firstChild;
-      var want = l.sel || (atlas.showLabels && l.size >= minSize);
-      if (!want) { t.style.visibility = 'hidden'; return; }
-      t.style.visibility = '';
-      var r = t.getBoundingClientRect();
-      if (!r.width) return;   // behind the globe
-      var clash = !l.sel && taken.some(function (x) { return hits(r, x); });
-      t.style.visibility = clash ? 'hidden' : '';
-      if (!clash) taken.push(r);
+  // ── Atlas labels: our own layer. Only names that are showing exist as moving
+  // elements, their sizes are measured once off-screen, and nothing here reads
+  // the page's layout, so labels stay glued to the globe at full frame rate.
+  // A province is named once it is big enough on screen, largest first,
+  // skipping any that would overlap one already placed or that sit on the
+  // globe's edge. A picked province is always named. ──
+  var labelBox = null, labels = {}, labelInfo = null, shownLabels = [], labelsDirty = true, decideAt = 0, lastView = '';
+  var EARTH_KM = 6371, LABEL_PX = 38;
+  var measure = null;
+  function textWidth(s, px) {
+    if (!measure) { measure = document.createElement('canvas').getContext('2d'); measure.font = '700 100px ' + getComputedStyle(document.body).fontFamily; }
+    return measure.measureText(s).width * px / 100;
+  }
+  function makeLabels(info) {
+    if (!labelBox) { labelBox = el_('div', 'prov-labels'); el.appendChild(labelBox); }
+    labelBox.style.display = '';
+    if (!labelInfo) {
+      labelInfo = Object.keys(info).filter(function (k) { return info[k].l; }).map(function (k) {
+        var i = info[k], p = globe.getCoords(i.l[1], i.l[0], 0), n = k.split('|')[1];
+        return { key: k, c: k.split('|')[0], name: n, x: p.x, y: p.y, z: p.z, size: Math.sqrt(i.a || 1), w: textWidth(n, 11) };
+      }).sort(function (a, b) { return b.size - a.size; });
+    }
+    atlas.labels = labelInfo.filter(function (l) { return atlas.isos.indexOf(l.c) >= 0; });
+  }
+  function labelEl(l) {
+    if (!labels[l.key]) {
+      var e = labels[l.key] = el_('div', 'prov-label');
+      e.textContent = l.name;
+      labelBox.appendChild(e);
+    }
+    return labels[l.key];
+  }
+  // World point -> [screen x, y] and how far inside the visible disc it is.
+  var clip = new Float64Array(16), view = { W: 0, H: 0, cx: 0, cy: 0, cz: 0 };
+  function setView() {
+    var cam = globe.camera(), P = cam.projectionMatrix.elements, V = cam.matrixWorldInverse.elements;
+    for (var c = 0; c < 4; c++) for (var r = 0; r < 4; r++) {
+      clip[c * 4 + r] = P[r] * V[c * 4] + P[4 + r] * V[c * 4 + 1] + P[8 + r] * V[c * 4 + 2] + P[12 + r] * V[c * 4 + 3];
+    }
+    view.W = globe.width(); view.H = globe.height();
+    view.cx = cam.position.x; view.cy = cam.position.y; view.cz = cam.position.z;
+  }
+  function project(l) {
+    var w = clip[3] * l.x + clip[7] * l.y + clip[11] * l.z + clip[15];
+    l.sx = ((clip[0] * l.x + clip[4] * l.y + clip[8] * l.z + clip[12]) / w + 1) / 2 * view.W;
+    l.sy = (1 - (clip[1] * l.x + clip[5] * l.y + clip[9] * l.z + clip[13]) / w) / 2 * view.H;
+    // Cosine of the angle between straight up at the point and the camera: 0 on the edge.
+    var dx = view.cx - l.x, dy = view.cy - l.y, dz = view.cz - l.z;
+    l.face = (dx * l.x + dy * l.y + dz * l.z) / (Math.sqrt(dx * dx + dy * dy + dz * dz) * Math.sqrt(l.x * l.x + l.y * l.y + l.z * l.z));
+  }
+  function placeLabels() {
+    if (!atlas) return;
+    var m = globe.camera().matrixWorldInverse.elements;
+    var key = m[0] + ',' + m[1] + ',' + m[2] + ',' + m[6] + ',' + m[14] + ',' + globe.width() + ',' + globe.height();
+    var now = performance.now(), moved = key !== lastView;
+    if (!moved && !labelsDirty && !decideAt) return;
+    lastView = key;
+    setView();
+    if (labelsDirty || now >= (decideAt || Infinity)) { decideLabels(); labelsDirty = false; decideAt = 0; }
+    else if (moved && !decideAt) decideAt = now + 150;   // re-pick names a few times a second while moving
+    for (var i = 0; i < shownLabels.length; i++) {
+      var l = shownLabels[i];
+      project(l);
+      var e = labels[l.key], hide = l.face < 0.02;
+      if (hide !== l.hid) { l.hid = hide; e.style.opacity = hide ? 0 : 1; }
+      if (!hide) e.style.transform = 'translate3d(' + (l.sx - l.bw / 2).toFixed(1) + 'px,' + (l.sy - l.bh / 2).toFixed(1) + 'px,0)';
+    }
+  }
+  function decideLabels() {
+    // A province's rough size in screen pixels decides when it is named.
+    var alt = Math.sqrt(view.cx * view.cx + view.cy * view.cy + view.cz * view.cz) / globe.getGlobeRadius() - 1;
+    var minSize = LABEL_PX * 2 * alt * Math.tan(25 * Math.PI / 180) * EARTH_KM / Math.max(1, view.H);
+    var taken = [], next = [];
+    atlas.marks.forEach(function (d) {
+      if (!d.label) return;
+      var p = globe.getCoords(d.lat, d.lng, 0), q = { x: p.x, y: p.y, z: p.z };
+      project(q);
+      taken.push({ left: q.sx - 6, right: q.sx + 12 + textWidth(d.label, 12), top: q.sy - 9, bottom: q.sy + 9 });
     });
+    function put(l, st) {
+      project(l);
+      if (l.face < (st ? 0.02 : 0.2)) return;
+      l.bw = st ? l.w * 14 / 11 : l.w; l.bh = st ? 18 : 14;
+      var r = { left: l.sx - l.bw / 2, right: l.sx + l.bw / 2, top: l.sy - l.bh / 2, bottom: l.sy + l.bh / 2 };
+      if (!st && (r.right < 0 || r.left > view.W || r.bottom < 0 || r.top > view.H)) return;
+      if (!st && taken.some(function (x) { return hits(r, x); })) return;
+      taken.push(r);
+      l.st = st || '';
+      next.push(l);
+    }
+    var keys = atlas.hl.keys;
+    atlas.labels.forEach(function (l) { if (keys[l.key]) put(l, keys[l.key]); });
+    if (atlas.showLabels) atlas.labels.forEach(function (l) {
+      if (l.size >= minSize && !keys[l.key] && (!atlas.only || atlas.only[l.key])) put(l, null);
+    });
+    shownLabels.forEach(function (l) { if (next.indexOf(l) < 0) labels[l.key].style.display = 'none'; });
+    next.forEach(function (l) {
+      var e = labelEl(l), cls = 'prov-label' + (l.st ? ' sel' : '') + (l.st === 'red' ? ' bad' : '');
+      if (e.className !== cls) e.className = cls;
+      if (e.style.display === 'none' || l.hid == null) e.style.display = '';
+      if (l.hid) { l.hid = false; e.style.opacity = 1; }
+    });
+    shownLabels = next;
   }
 
   // The province at a point, among the atlas countries (or the given ones).
@@ -1027,6 +1239,8 @@
     clearAtlas: clearAtlas,
     highlight: highlight,
     setAtlasOptions: setAtlasOptions,
+    readyCountry: readyCountry,
+    warmProvinces: function () { R(); },
     provinceAt: provinceAt,
     provinceFeature: provinceFeature,
     provinceNear: function (iso, name, lat, lng, km) { var ix = R() && R().idx[iso]; return !!(ix && ix.containsNear(name, lat, lng, km)); },

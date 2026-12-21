@@ -193,6 +193,20 @@ console.log('Provinces and states');
     assert.strictEqual(P['AR|Río Negro'].cap.n, 'Viedma');
     assert.ok(P['IN|Karnataka'].nb.includes('Goa'));
   });
+
+  console.log('Provinces MapTap uses');
+  const mctx = { window: {} };
+  new Function('window', require('fs').readFileSync(require('path').join(__dirname, '..', 'data', 'maptap-provinces.js'), 'utf8'))(mctx.window);
+  const M = mctx.window.TTM_MAPTAP_PROVINCES, used = Object.keys(M.n);
+  t('every one is a province we have', () => assert.deepStrictEqual(used.filter(k => !P[k] || !(M.n[k] > 0)), []));
+  t('every country keeps at least four, enough for a name quiz', () => {
+    const n = {}; keys.forEach(k => { n[k.split('|')[0]] = 0; }); used.forEach(k => { n[k.split('|')[0]]++; });
+    assert.deepStrictEqual(Object.keys(n).filter(c => n[c] < 4), []);
+  });
+  t('counted over past days only', () => assert.ok(M.from <= M.to && M.to < new Date().toISOString().slice(0, 10)));
+  t('places MapTap names under Ukraine are not counted as Russian', () => {
+    assert.deepStrictEqual(used.filter(k => /Crimea|Sevastopol/.test(k)), []);
+  });
 }
 
 if (failed) { console.log('\n' + failed + ' failed'); process.exit(1); }
