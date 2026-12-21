@@ -31,7 +31,8 @@ Each quiz round is 10 provinces of one country. It starts with the provinces due
 
 MapTap's places are chosen by hand to fit "this day in history" stories, so nothing can say exactly which five come next. The habits behind them are clear, though. `tools/build-maptap-model.js` learns them from past games, and `js/maptap-model.js` draws games with the same habits:
 
-- **Easy to hard.** Since late August 2026, round 1 is mostly big, famous cities (nearly half in Europe) and round 5 mostly small places all over the world. Before that, it ran from US and European towns to far-off capitals, so older games count for less.
+- **Easy to hard.** Since late August 2026, round 1 is mostly big, famous cities (nearly half in Europe) and round 5 mostly obscure places all over the world. What counts is how well known a place is, not its size alone: round 5 in the US, Canada or Australia has always been somewhere under 100,000 people, while in China it can be a city of ten million. The model learns this separately for English-speaking countries, the rest of Europe, and everywhere else. Before that, it ran from US and European towns to far-off capitals, so older games count for less.
+- **Early places stay early.** A place MapTap has used three times or more, always in rounds 1–3 (Los Angeles, Tokyo, Paris, Chicago...), never turns up in rounds 4 or 5. Since August that held for all 43 such returns.
 - **One US place a day at most**, on a bit over half of days. Other countries rarely come up twice in a day either.
 - **Places rest** for a month or two before they're used again, so places you've seen lately are skipped.
 - **Last year's date.** About 1 round in 7 returns to a place used on the same date a year earlier (chance alone would give 1 in 140). The game copies this from 1 January 2027, when it has a year to look back on.
@@ -42,12 +43,13 @@ MapTap's places are chosen by hand to fit "this day in history" stories, so noth
 | | MapTap | New picker | Old picker |
 |---|---|---|---|
 | Round 1 in Europe | 47% | 42% | 4% |
-| Typical town size, round 1 → round 5 | 1.0M → 160k | 1.0M → 410k | not measured |
-| Days with a country twice | 4% | 9% | 18% |
-| Mix of regions wrong, by round (about 20% is luck with 45 games) | – | 19–26% | 47–62% |
-| MapTap's places within 25 km of one it can pick | – | 85% | 61% |
+| Typical town size, round 1 → round 5 | 1.0M → 160k | 1.0M → 290k | not measured |
+| The same for rounds 4–5 in English-speaking countries | 97k | 28k | not measured |
+| Days with a country twice | 4% | 8% | 17% |
+| Mix of regions wrong, by round (about 20% is luck with 45 games) | – | 18–28% | 48–62% |
+| MapTap's places within 25 km of one it can pick | – | 84% | 61% |
 
-The real place's region is among the forecast's top three for that round 52% of the time, and its country in the top ten 34% of the time. **Stats → MapTap forecast** shows these odds for today.
+The real place's region is among the forecast's top three for that round 52% of the time, and its country in the top ten 36% of the time. The site's own version has also learned from those 45 games, which brings its round 5 towns to about 225k, against MapTap's 246k since August. **Stats → MapTap forecast** shows these odds for today.
 
 ## Scoring (same rules as the real game's published client code)
 

@@ -17,8 +17,11 @@
  * What a year of games shows (all tested against shuffled days):
  *   - rounds run from easy to hard. Until late August 2026 that meant US and
  *     European towns first and far-off capitals last. Since then it has meant
- *     big, famous cities first and small towns last, wherever they are. Days
+ *     famous places first and obscure ones last: in the US that's any town under
+ *     100,000, in China it can be a city of ten million (learnFit below). Days
  *     before SINCE count for less in what each round holds;
+ *   - a place used three times or more, always in rounds 1-3, stays there: 43 such
+ *     returns since SINCE and none in rounds 4-5 (Los Angeles, Tokyo, Paris...);
  *   - a place rests for a month or two before it is used again;
  *   - about 1 round in 7 is a place from the same date a year earlier (1 in 140
  *     by chance), because the stories are about this day in history;
@@ -37,12 +40,14 @@ const [from, to, geoDir, cacheArg] = args.filter(a => !a.startsWith('--'));
 if (!geoDir) { console.error('usage: build-maptap-model.js FROM TO GEONAMES_DIR [cache-dir] [--backtest | --tune]'); process.exit(1); }
 
 const POOL = 4000;                                   // places the site gets
+const SMALLEST = 5000;                               // towns under this only if MapTap used them
 const SINCE = '2026-08-25';                          // the best single split of the year: see above
 const TUNE = ['2026-09-10', '2026-11-05'], HOLDOUT = '2026-11-06';
 // Fitted by --tune. half: days until a day counts half towards the rounds' region mix;
 // before: how much days before SINCE count towards it. kr, kc: how strongly few
 // observations are pulled to the average / to population. The rest: js/maptap-model.js.
-const PRM = {"half":400,"before":0.2,"kr":30,"kc":8,"gam":0.7,"cap":3,"a1":3,"site":2,"lam":0.7,"sub":0.1,"size":[0.3,0.15,0,0,0],"capital":[1,0.7,0.7,0.5,0.7],
+const NOFIT = [0, 1, 2, 3, 4].map(() => [0, 0, 0, 0, 0, 0]);
+const PRM = {"half":400,"before":0.2,"kr":30,"kc":8,"gam":0.7,"cap":3,"a1":3,"site":2,"lam":0.7,"sub":0.1,"fit":NOFIT,
   // Counted from SINCE to the end of TUNE: real days with two places in one country / how many chance would give.
   "same":0.7,"sameUS":0.08,"reuse":0.14};
 // How likely a place is to come back after so many days, next to an unused one.
@@ -77,7 +82,7 @@ for (const line of fs.readFileSync(path.join(geoDir, 'cities1000.txt'), 'utf8').
   q.r = regionOf(q.cc, q.la, q.lo);
   if (!q.r) continue;
   towns.add(q);
-  if (q.pop >= 15000 || q.kind) addCand(q);
+  if (q.pop >= SMALLEST || q.kind) addCand(q);
 }
 cand.forEach(q => { if (!q.kind && towns.near(q.la, q.lo, 25).some(([, o]) => o.pop > 4 * q.pop)) q.sub = 1; });
 // Our own places: towns join the GeoNames entry they match, the rest are added.
@@ -88,8 +93,8 @@ for (const p of PLACES) {
     const near = pool.near(p.la, p.lo, 30).map(x => x[1]).filter(q => q.cc === p.cc && !q.pid && q.kind !== 3);
     m = near.filter(q => (q.alt.has(head(p.n)) || q.alt.has(head(p.n).replace(/city$/, '')))).sort((a, b) => b.pop - a.pop)[0];
   }
-  if (m) { m.pid = p.id; m.sub = 0; if (p.t === 'capital') m.kind = 1; continue; }
-  addCand({ id: p.id, pid: p.id, n: p.n, alt: new Set([head(p.n)]), la: p.la, lo: p.lo, cc: p.cc, r: p.r, pop: site ? 0 : 8000, kind: site ? 3 : p.t === 'capital' ? 1 : 0, d: p.d });
+  if (m) { m.pid = p.id; m.sub = 0; m.famous = p.d === 1; if (p.t === 'capital') m.kind = 1; continue; }
+  addCand({ id: p.id, pid: p.id, n: p.n, alt: new Set([head(p.n)]), la: p.la, lo: p.lo, cc: p.cc, r: p.r, pop: site ? 0 : 8000, kind: site ? 3 : p.t === 'capital' ? 1 : 0, d: p.d, famous: p.d === 1 });
 }
 
 // ── MapTap's places, matched to those ────────────────────────────────
@@ -169,10 +174,48 @@ function learn(days, date, prm) {
   return out;
 }
 
+// What suits each round, from the days in [a, b): a logit choice among all the places
+// in the region that came up, with a pull towards "no difference" where games are few.
+function learnFit(days, a, b, prm) {
+  const m = learn(days, b, prm), byR = {}, K = NOFIT[0].length, PULL = 1;
+  const list = cand.concat(extra);                   // so tiny towns MapTap used teach it that small is fine
+  const tot = {};
+  list.forEach(q => { q.used = m.used.get(q) || 0; const k = q.cc + '|' + q.r; q.w = Model.placeWeight(q, prm); q.x = Model.features(q); tot[k] = (tot[k] || 0) + q.w; });
+  list.forEach(q => { q.w *= (m.ctry[q.cc + '|' + q.r] || 0) / tot[q.cc + '|' + q.r]; (byR[q.r] = byR[q.r] || []).push(q); });
+  return [0, 1, 2, 3, 4].map(i => {
+    const seen = days.filter(d => d.date >= a && d.date < b && d.q[i]).map(d => d.q[i]), n = {};
+    seen.forEach(q => { n[q.r] = (n[q.r] || 0) + 1; });
+    let f = NOFIT[0].slice();
+    for (let step = 0; step < 30; step++) {           // Newton's method
+      const g = f.map(v => -PULL * v), H = f.map((v, r) => f.map((u, c) => r === c ? PULL : 0));
+      seen.forEach(q => q.x.forEach((v, k) => { g[k] += v; }));
+      for (const r in n) {
+        const N = n[r], E = f.map(() => 0), EE = f.map(() => f.map(() => 0));
+        let z = 0;
+        byR[r].forEach(q => { const p = q.w * Math.exp(q.x.reduce((s, v, k) => s + v * f[k], 0)); z += p; for (let k = 0; k < K; k++) if (q.x[k]) { E[k] += p * q.x[k]; for (let l = 0; l < K; l++) EE[k][l] += p * q.x[k] * q.x[l]; } });
+        for (let k = 0; k < K; k++) { g[k] -= N * E[k] / z; for (let l = 0; l < K; l++) H[k][l] += N * (EE[k][l] / z - E[k] * E[l] / z / z); }
+      }
+      const d = solve(H, g);
+      f = f.map((v, k) => v + Math.max(-1, Math.min(1, d[k])));
+      if (Math.max(...d.map(Math.abs)) < 1e-5) break;
+    }
+    return f.map(v => +v.toFixed(3));
+  });
+}
+function solve(A, b) {                                // Gaussian elimination
+  const M = A.map((r, i) => r.concat(b[i])), n = b.length;
+  for (let i = 0; i < n; i++) {
+    const p = M.slice(i).reduce((m, r, k) => Math.abs(r[i]) > Math.abs(M[m][i]) ? k + i : m, i);
+    [M[i], M[p]] = [M[p], M[i]];
+    for (let r = 0; r < n; r++) if (r !== i) { const f = M[r][i] / M[i][i]; for (let c = i; c <= n; c++) M[r][c] -= f * M[i][c]; }
+  }
+  return M.map((r, i) => r[n] / r[i]);
+}
+
 // Model.roundFit, remembered per place while the settings stay the same.
 let fitFor = [];
 function fit(q, i, prm) {
-  if (fitFor[0] !== prm.size || fitFor[1] !== prm.capital) { fitFor = [prm.size, prm.capital]; cand.forEach(o => { o.f = [0, 1, 2, 3, 4].map(k => Model.roundFit(o, k, prm)); }); }
+  if (fitFor[0] !== prm.fit) { fitFor = [prm.fit]; cand.forEach(o => { o.f = [0, 1, 2, 3, 4].map(k => Model.roundFit(o, k, prm)); }); }
   return q.f[i];
 }
 
@@ -212,16 +255,13 @@ function score(days, a, b, prm, opt) {
   return { region: s.region / s.n, country: s.country / s.n, place: s.place / s.np, top3: s.top3 / s.n, c10: s.c10 / s.n, n: s.n };
 }
 
+const withFit = (days, before) => Object.assign({}, PRM, { fit: learnFit(days, SINCE, before, PRM) });
+
 function tune(days) {
-  let p = Object.assign({}, PRM), best = score(days, TUNE[0], TUNE[1], p).place;
+  let p = withFit(days, TUNE[0]), best = score(days, TUNE[0], TUNE[1], p).place;
   const grid = { half: [60, 90, 150, 400], before: [0.05, 0.1, 0.2, 0.4, 1], kr: [8, 16, 30, 60], kc: [4, 8, 16], gam: [0.5, 0.6, 0.7, 0.8, 0.9], cap: [1.5, 2, 3, 4.5], a1: [1.5, 2.5, 4], site: [1, 2, 3], lam: [0, 0.7, 1.5], sub: [0.05, 0.1, 0.2] };
   const tryIt = q => { const e = score(days, TUNE[0], TUNE[1], q).place; if (e < best - 1e-4) { best = e; p = q; } };
   for (let pass = 0; pass < 1; pass++) {   // start from PRM; run again to go further
-    for (let i = 0; i < 5; i++) {
-      const one = (key, vs) => vs.forEach(v => { const a = p[key].slice(); a[i] = v; tryIt(Object.assign({}, p, { [key]: a })); });
-      one('size', [-0.6, -0.45, -0.3, -0.15, 0, 0.15, 0.3, 0.45]);
-      one('capital', [0.3, 0.5, 0.7, 1, 1.4, 2]);
-    }
     for (const k in grid) for (const v of grid[k]) if (v !== p[k]) tryIt(Object.assign({}, p, { [k]: v }));
     console.log('pass', pass + 1, best.toFixed(4), JSON.stringify(p));
   }
@@ -235,19 +275,22 @@ function shipped(days, date, prm) {
   const list = cand.concat(extra.filter(q => known.has(q)));
   regroup(list);
   const m = learn(days, date, prm);
-  list.forEach(q => { q.used = m.used.get(q) || 0; });
+  const rounds = new Map();
+  days.forEach(d => { if (d.date < date) d.q.forEach((q, i) => { if (q) rounds.set(q, (rounds.get(q) || []).concat(i)); }); });
+  list.forEach(q => { const r = rounds.get(q) || []; q.used = r.length; q.early = r.length >= 3 && Math.max(...r) < 3; });
   const data = { from: days[0].date, to: days[days.length - 1].date, days: days.length, prm, regions: REGIONS, slot: m.slot, ctry: m.ctry, day: {} };
   const full = Model.create(data, list);
   const mean = list.map((q, j) => full.P.reduce((s, w) => s + w[j], 0) / 5);
   const order = list.map((q, j) => j).sort((a, b) => mean[b] - mean[a]);
-  // All MapTap has used and the likeliest others whole; a sample of the long tail
-  // of small places, each standing for the ones left out, so sizes stay true.
-  const rand = seeded(7), keep = [], perCtry = {}, rest = order.filter(j => !list[j].used && !list[j].sub);
-  const room = POOL - list.filter(q => q.used).length, sure = rest.slice(0, room / 2), tail = rest.slice(room / 2);
-  const rate = (room / 2) / tail.reduce((s, j) => s + Math.sqrt(mean[j]), 0);
+  // All MapTap has used, and a sample of the rest: the likelier a place, the surer it
+  // is to be in, and each stands for the ones like it left out, so sizes stay true
+  // and no single small town comes up again and again.
+  const rand = seeded(7), keep = [], perCtry = {}, tail = order.filter(j => !list[j].used && !list[j].sub);
+  const room = POOL - list.filter(q => q.used).length;
+  let c = 1;
+  for (let k = 0; k < 60; k++) c *= room / tail.reduce((s, j) => s + Math.min(1, c * mean[j]), 0);
   list.forEach((q, j) => { q.m = 1; if (q.used) keep.push(j); });
-  keep.push(...sure);
-  tail.forEach(j => { const p = Math.min(1, rate * Math.sqrt(mean[j])); if (rand() < p) { list[j].m = 1 / p; keep.push(j); } });
+  tail.forEach(j => { const p = Math.min(1, c * mean[j]); if (rand() < p) { list[j].m = 1 / p; keep.push(j); } });
   keep.forEach(j => { perCtry[list[j].cc] = 1; });
   tail.forEach(j => { if (!perCtry[list[j].cc]) { perCtry[list[j].cc] = 1; keep.push(j); } });   // every country has one
   const kept = keep.sort((a, b) => mean[b] - mean[a]).map(j => list[j]);
@@ -256,7 +299,9 @@ function shipped(days, date, prm) {
 }
 
 function write(days) {
-  const { data, kept } = shipped(days, new Date(Date.parse(days[days.length - 1].date) + DAY).toISOString().slice(0, 10), PRM);
+  const next = new Date(Date.parse(days[days.length - 1].date) + DAY).toISOString().slice(0, 10);
+  const { data, kept } = shipped(days, next, withFit(days, next));
+  console.log('Fit by round (size at home, in Europe, elsewhere; famous; capital; landmark):', JSON.stringify(data.prm.fit));
   const STATE_STYLE = new Set(['US', 'CA', 'AU']), names = {}, a1s = [], a1 = {};
   const base = q => q.said || q.n;
   kept.forEach(q => { const k = q.cc + norm(base(q)); names[k] = (names[k] || 0) + 1; });
@@ -264,7 +309,7 @@ function write(days) {
   data.slot = data.slot.map(s => s.map(x => round(x, 3)));
   for (const k in data.ctry) data.ctry[k] = round(data.ctry[k], 3);
   data.places = kept.map(q => {
-    const pk = Math.round(q.pop / 1000), kind = q.kind + (q.sub ? 4 : 0);
+    const pk = Math.round(q.pop / 1000), kind = q.kind + (q.sub ? 4 : 0) + (q.early ? 8 : 0);
     if (q.pid) return [q.pid, pk, kind, q.used, +q.m.toPrecision(2)];
     let n = q.full;
     if (!n) {
@@ -295,17 +340,18 @@ function oldPicker() {
 }
 
 function backtest(days) {
+  const prm = withFit(days, HOLDOUT);
   const last = days[days.length - 1].date, test = days.filter(d => d.date >= HOLDOUT), f = x => x.toFixed(2);
   console.log(`Held-out test: ${test.length} days from ${HOLDOUT} to ${last}. Surprise, lower is better:`);
   const show = (l, s) => console.log('  ' + l.padEnd(34), 'region', f(s.region), ' country', f(s.country), ' place', f(s.place), s.top3 ? ` | region in top 3: ${(s.top3 * 100).toFixed(0)}%  country in top 10: ${(s.c10 * 100).toFixed(0)}%` : '');
-  show('model', score(days, HOLDOUT, last, PRM));
-  show('  whole year counted equally', score(days, HOLDOUT, last, PRM, { flat: 1 }));
-  show('  ignoring rest between uses', score(days, HOLDOUT, last, PRM, { noRest: 1 }));
-  show('  ignoring last year\'s date', score(days, HOLDOUT, last, PRM, { noReuse: 1 }));
+  show('model', score(days, HOLDOUT, last, prm));
+  show('  whole year counted equally', score(days, HOLDOUT, last, prm, { flat: 1 }));
+  show('  ignoring rest between uses', score(days, HOLDOUT, last, prm, { noRest: 1 }));
+  show('  ignoring last year\'s date', score(days, HOLDOUT, last, prm, { noReuse: 1 }));
   show('pure chance', { region: Math.log(REGIONS.length), country: Math.log(Object.keys(groups).length), place: Math.log(cand.length) });
 
   // Simulated games from the site's own picker, taught only the days before the test.
-  const { data, kept } = shipped(days.filter(d => d.date < HOLDOUT), HOLDOUT, PRM);
+  const { data, kept } = shipped(days.filter(d => d.date < HOLDOUT), HOLDOUT, prm);
   data.to = '9999';
   const sim = Model.create(data, kept), games = [], old = oldPicker(), olds = [];
   for (let k = 0; k < 4000; k++) { games.push(sim.day().map(j => kept[j])); olds.push([old(), old(), old(), old(), old()]); }
@@ -322,6 +368,9 @@ function backtest(days) {
   const popOf = qs => Math.round(med(qs.filter(q => q && q.pop).map(q => q.pop)) / 1000) + 'k', pct = (qs, g) => Math.round(qs.filter(q => q && g(q)).length / qs.filter(Boolean).length * 100) + '%';
   console.log('\nTypical size, national capitals, landmarks, by round:');
   for (let i = 0; i < 5; i++) { const R = real.map(q => q[i]), S = games.map(g => g[i]); console.log(`  round ${i + 1}: MapTap ${popOf(R)}, ${pct(R, q => q.kind === 1)}, ${pct(R, q => q.kind === 3)} | new ${popOf(S)}, ${pct(S, q => q.kind === 1)}, ${pct(S, q => q.kind === 3)}`); }
+  const HOME = new Set(['US', 'CA', 'AU', 'NZ', 'GB', 'IE']), groups3 = { 'English-speaking': q => HOME.has(q.cc), 'rest of Europe': q => !HOME.has(q.cc) && q.r === 'EUR', elsewhere: q => !HOME.has(q.cc) && q.r !== 'EUR' };
+  console.log('  Typical size by part of the world, rounds 1-2 and 4-5:');
+  for (const k in groups3) console.log('   ', k.padEnd(17), [[0, 1], [3, 4]].map(rs => { const pick = gs => [].concat(...rs.map(i => gs.map(g => g[i]))).filter(q => q && groups3[k](q)); return 'MapTap ' + popOf(pick(real)) + ' (' + pick(real).length + '), new ' + popOf(pick(games)); }).join('  |  '));
   const twice = gs => Math.round(gs.filter(g => new Set(g.filter(Boolean).map(q => q.cc)).size < g.filter(Boolean).length).length / gs.length * 100) + '%';
   console.log('  days with a country twice: MapTap', twice(real), '| new', twice(games), '| old', twice(olds.map(g => g.map(p => ({ cc: p.cc })))));
   const inPool = (qs, ps) => Math.round(qs.filter(q => ps.some(p => G.distanceKm(p.la, p.lo, q.la, q.lo) < 25)).length / qs.length * 100) + '%';

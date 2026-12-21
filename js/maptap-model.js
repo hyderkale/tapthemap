@@ -27,9 +27,20 @@
     if (q.sub) w *= prm.sub;                      // a suburb of somewhere much bigger
     return w * (1 + prm.lam * (q.used || 0));     // used before
   }
-  // How much better a place suits one round than the average round.
+  // What makes a place easy or hard to MapTap: not its size alone, but how well known it
+  // is. Round 5 has Klamath Falls and Hangzhou, never Los Angeles. So size counts
+  // separately in English-speaking countries, the rest of Europe, and everywhere else.
+  var HOME = { US: 1, CA: 1, AU: 1, NZ: 1, GB: 1, IE: 1 };
+  function features(q) {
+    var site = q.kind === 3, size = site ? 0 : Math.log(Math.max(q.pop, 2000) / 1e5);
+    var home = !!HOME[q.cc], eur = !home && q.r === 'EUR';
+    return [home ? size : 0, eur ? size : 0, home || eur ? 0 : size, q.famous ? 1 : 0, q.kind === 1 ? 1 : 0, site ? 1 : 0];
+  }
+  // How well a place suits round i (0-4), next to others in its region. prm.fit is learned.
   function roundFit(q, i, prm) {
-    return Math.pow((q.kind === 3 ? SITE_POP : Math.max(q.pop, 2000)) / 5e5, prm.size[i]) * (q.kind === 1 ? prm.capital[i] : 1);
+    var x = features(q), s = 0;
+    for (var k = 0; k < x.length; k++) s += x[k] * prm.fit[i][k];
+    return Math.exp(s);
   }
 
   function km(a, b) {
@@ -40,7 +51,8 @@
   /*
    * data: { to, prm, regions, slot: [5][region] chances, ctry: { "US|NAM": chance in region },
    *         day: { "0131": [five place numbers] } }
-   * places: [{ cc, r, la, lo, pop, kind, d, sub, used, m }], in the order data.day counts them. m: how many
+   * places: [{ cc, r, la, lo, pop, kind, d, famous, early, sub, used, m }], in the order data.day
+   * counts them. early: MapTap has only ever used it in rounds 1-3, so rounds 4 and 5 never do. m: how many
    * places like it this one stands for (the site gets a sample of the small towns, not all).
    */
   function create(data, places) {
@@ -51,7 +63,7 @@
       return x;
     }).map(function (x, j) { var k = places[j].cc + '|' + places[j].r; return (data.ctry[k] || 0) * x / tot[k]; });
     for (var i = 0; i < 5; i++) {
-      var inR = {}, s = 0, c = [], w = base.map(function (x, j) {
+      var inR = {}, w = base.map(function (x, j) {
         x *= roundFit(places[j], i, prm);
         inR[places[j].r] = (inR[places[j].r] || 0) + x;
         return x;
@@ -60,12 +72,20 @@
         var ri = data.regions.indexOf(places[j].r);
         return ri < 0 || !x ? 0 : data.slot[i][ri] * x / inR[places[j].r];
       });
-      w.forEach(function (x) { s += x; });
-      P.push(w = w.map(function (x) { return x / s; }));
-      var run = 0;
-      w.forEach(function (x) { run += x; c.push(run); });
-      cum.push(c);
+      P.push(w);
     }
+    // How much likelier than average each place is in each round. Below NEVER it is left out of that round.
+    var NEVER = 0.4, suits = places.map(function (q, j) {
+      var mean = (P[0][j] + P[1][j] + P[2][j] + P[3][j] + P[4][j]) / 5;
+      return P.map(function (w, i) { return !mean || (q.early && i > 2) ? 0 : w[j] / mean; });
+    });
+    P = P.map(function (w, i) {
+      var s = 0, run = 0, c = [];
+      w = w.map(function (x, j) { x = suits[j][i] < NEVER ? 0 : x; s += x; return x; });
+      w.forEach(function (x) { run += x / s; c.push(run); });
+      cum.push(c);
+      return w.map(function (x) { return x / s; });
+    });
 
     function draw(i, rand) {
       var c = cum[i], x = rand() * c[c.length - 1], lo = 0, hi = c.length - 1;
@@ -95,9 +115,11 @@
         var rand = opt.rand || Math.random, out = [], old = lastYear(opt.date);
         for (var i = 0; i < 5; i++) {
           var pick = -1;
-          if (old && rand() < prm.reuse) {
-            var o = old[Math.floor(rand() * old.length)];
-            if (fits(o, out) > 0) pick = o;
+          // Each of last year's five, more likely in a round that suits it.
+          var x = old ? rand() * old.length / prm.reuse : 0;
+          if (old) for (var k = 0; k < old.length && pick < 0; k++) {
+            var s = suits[old[k]][i];
+            if (s >= NEVER && (x -= s) < 0 && fits(old[k], out) > 0) pick = old[k];
           }
           for (var t = 0; pick < 0; t++) {
             var j = draw(i, rand);
@@ -128,7 +150,7 @@
     };
   }
 
-  var api = { create: create, placeWeight: placeWeight, roundFit: roundFit };
+  var api = { create: create, placeWeight: placeWeight, roundFit: roundFit, features: features };
   root.TTMMapTapModel = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
