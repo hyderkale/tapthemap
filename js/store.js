@@ -19,7 +19,7 @@
       levels: {},   // region -> { l, at }
       real: [],     // { date: 'YYYY-MM-DD', scores: [..] or null, total, places?: [{ n, la, lo }] x5 }
       prov: {},     // "BR|Mato Grosso" -> { n, ok, b, due, last } (Provinces tab quizzes)
-      settings: { borders: false, islandGlow: true, confirmTap: false, focus: DEFAULT_FOCUS.slice() }
+      settings: { provMaptap: true, borders: false, islandGlow: true, confirmTap: false, focus: DEFAULT_FOCUS.slice() }
     };
   }
 

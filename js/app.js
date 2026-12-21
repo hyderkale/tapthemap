@@ -132,6 +132,9 @@
     Prov.init();
     show(location.hash === '#provinces' ? 'provinces' : 'home');
     document.body.classList.add('ready');
+    // Unpack the province outlines while the home screen is idle, so the
+    // Provinces tab (and the first reveal) opens without a pause.
+    (window.requestIdleCallback || function (f) { setTimeout(f, 1500); })(function () { Globe.warmProvinces(); }, { timeout: 4000 });
   }
 
   window.TTMApp = { play: play, show: show };
