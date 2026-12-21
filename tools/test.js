@@ -218,7 +218,7 @@ console.log('Provinces and states');
   win.TTM_PLACES.forEach(p => { own[p.id] = p; });
   const places = D.places.map(r => {
     const p = own[r[0]] || { cc: r[6], la: r[7], lo: r[8] };
-    return { id: r[0], n: p.n || r[5], cc: p.cc, r: p.r || G.regionAt(p.cc, C.iso[p.cc].r, p.la, p.lo), la: p.la, lo: p.lo, pop: r[1] * 1000, kind: r[2] & 3, sub: r[2] > 3, d: p.d || 3, used: r[3], m: r[4] };
+    return { id: r[0], n: p.n || r[5], cc: p.cc, r: p.r || G.regionAt(p.cc, C.iso[p.cc].r, p.la, p.lo), la: p.la, lo: p.lo, pop: r[1] * 1000, kind: r[2] & 3, sub: !!(r[2] & 4), early: !!(r[2] & 8), d: p.d || 3, famous: p.d === 1, used: r[3], m: r[4] };
   });
   const M = require('../js/maptap-model.js').create(D, places);
   let seed = 11;
@@ -245,6 +245,20 @@ console.log('Provinces and states');
   t('big places first, small ones last', () => {
     const mid = i => games.map(g => g[i].pop).sort((a, b) => a - b)[2500];
     assert.ok(mid(0) > 1.5 * mid(2) && mid(0) > 1.5 * mid(4), [0, 1, 2, 3, 4].map(mid).join(' '));
+  });
+  t('round 5 is obscure for its part of the world', () => {
+    const five = games.map(g => g[4]), home = five.filter(p => /^(US|CA|AU|NZ|GB|IE)$/.test(p.cc) && p.kind !== 3).map(p => p.pop).sort((a, b) => a - b);
+    assert.ok(home[home.length >> 1] < 100000 && home[Math.floor(home.length * 0.95)] < 400000, home[home.length >> 1] + ' ' + home[Math.floor(home.length * 0.95)]);
+    assert.ok(five.filter(p => p.famous).length < 0.05 * five.length);
+  });
+  t('Los Angeles, Tokyo and the like are never in rounds 4 or 5', () => {
+    const next = (+D.to.slice(0, 4) + 1) + '-01-03';    // a date when LA was one of last year's five
+    const late = [].concat(...games.map(g => g.slice(3)), ...Array.from({ length: 3000 }, () => M.day({ rand, date: next }).slice(3).map(j => places[j])));
+    ['Los Angeles', 'New York', 'Chicago', 'San Francisco', 'London', 'Paris', 'Rome', 'Tokyo', 'Singapore', 'Sydney', 'Toronto'].forEach(n => {
+      const big = p => p.n.startsWith(n) && p.pop > 500000;   // Los Angeles, Chile and Paris, Kentucky are fair game
+      assert.ok(places.some(big), n + ' is in the game');
+      assert.strictEqual(late.filter(big).length, 0, n);
+    });
   });
   t('hardly ever two US places in a day', () => assert.ok(games.filter(g => g.filter(p => p.cc === 'US').length > 1).length < 0.03 * games.length));
   t('places seen lately are skipped', () => {

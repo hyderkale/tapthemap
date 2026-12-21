@@ -138,11 +138,11 @@
       var a1 = MT.adm1[row[9]], k = row[1];
       p = byId[row[0]] = {
         id: row[0], n: row[5], cc: row[6], la: row[7], lo: row[8], t: KIND[kind], r: G.regionAt(row[6], C.iso[row[6]].r, row[7], row[8]),
-        d: kind === 1 ? 2 : kind === 3 ? 3 : k >= 5000 ? 1 : k >= 1000 ? 2 : k >= 300 ? 3 : k >= 100 ? 4 : 5,
+        d: kind === 1 ? 2 : kind === 3 ? 3 : k >= 1000 ? 2 : k >= 300 ? 3 : k >= 100 ? 4 : 5,
         f: ((kind === 1 ? 'Capital of ' + C.iso[row[6]].n + '.' : a1 ? (kind === 2 ? 'Capital of ' : 'In ') + a1 + '.' : '') + popText(k)).trim()
       };
     }
-    return { id: p.id, cc: p.cc, r: p.r, la: p.la, lo: p.lo, pop: row[1] * 1000, kind: kind, sub: row[2] > 3, d: p.d, used: row[3], m: row[4] };
+    return { id: p.id, cc: p.cc, r: p.r, la: p.la, lo: p.lo, pop: row[1] * 1000, kind: kind, sub: !!(row[2] & 4), early: !!(row[2] & 8), d: p.d, famous: p.d === 1, used: row[3], m: row[4] };
   });
   function maptapModel() { return mtModel || (mtModel = window.TTMMapTapModel.create(MT, mtPlaces)); }
   // The country outline a place is in, worked out when first needed.
