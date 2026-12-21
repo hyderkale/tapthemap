@@ -15,62 +15,18 @@
  */
 'use strict';
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const topojson = require('topojson-client');
 const G = require('../js/geo.js');
-const { fileFor } = require('../js/maptap.js');
+const { ROOT, load, loadDays, countryOf } = require('./maptap-days.js');
 
-const ROOT = path.join(__dirname, '..');
 const [from, to, cacheArg] = process.argv.slice(2);
-const iso = d => d.toISOString().slice(0, 10);
-if (!/^\d{4}-\d\d-\d\d$/.test(from || '') || !/^\d{4}-\d\d-\d\d$/.test(to || '')) {
-  console.error('usage: build-maptap-provinces.js FROM TO [cache-dir]   (YYYY-MM-DD)'); process.exit(1);
-}
-if (to >= iso(new Date())) { console.error('TO must be before today (UTC): no peeking at unplayed games.'); process.exit(1); }
-if (Date.parse(to) - Date.parse(from) > 365 * 864e5) { console.error('MapTap keeps one file per calendar day, so a year at most.'); process.exit(1); }
-const CACHE = cacheArg || path.join(os.tmpdir(), 'maptap-days');
-fs.mkdirSync(CACHE, { recursive: true });
-
-function load(file, name) {
-  const win = {};
-  new Function('window', fs.readFileSync(path.join(ROOT, file), 'utf8'))(win);
-  return win[name];
-}
+if (!from || !to) { console.error('usage: build-maptap-provinces.js FROM TO [cache-dir]   (YYYY-MM-DD)'); process.exit(1); }
 const topo = load('data/regions.js', 'TTM_REGIONS');
-const C = load('data/countries.js', 'TTM_COUNTRIES');
-const world = load('data/countries.js', 'TTM_TOPO');
 const regions = new G.Regions(topojson.feature(topo, topo.objects.r).features);
-const countries = new G.CountryIndex(topojson.feature(world, world.objects.countries).features, f => f.id);
 
-// The day's five round places. Older files keep drafts in comments and carry no
-// dated ids, so drop the comments and take the array's own entries.
-function places(text) {
-  const t = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
-  const s = t.search(/\bcities\s*=\s*\[/);
-  if (s < 0) return null;
-  const rest = t.slice(s + 1);
-  const e = rest.search(/\n\s*[A-Za-z_$][\w$]*\s*=\s*[\[{"'`\d]/);
-  const b = e < 0 ? rest : rest.slice(0, e);
-  // Keys at the start of a line, so nothing inside a story's text can match.
-  const all = (re, f) => Array.from(b.matchAll(re), f);
-  const n = all(/^\s*["']?name["']?\s*:\s*(["'`])((?:\\.|(?!\1).)*)\1/gm, m => m[2]);
-  const la = all(/^\s*["']?lat["']?\s*:\s*["']?(-?[\d.]+)/gm, m => +m[1]);
-  const lo = all(/^\s*["']?lng["']?\s*:\s*["']?(-?[\d.]+)/gm, m => +m[1]);
-  return n.length === 5 && la.length === 5 && lo.length === 5 ? n.map((x, i) => ({ n: x, la: la[i], lo: lo[i] })) : null;
-}
-
-const NATION = { England: 'GB', Scotland: 'GB', Wales: 'GB', 'Northern Ireland': 'GB', UK: 'GB', USA: 'US' };
-const BY_NAME = Object.assign({}, NATION);
-Object.keys(C.iso).forEach(k => { BY_NAME[C.iso[k].n] = k; });
 function provinceOf(p) {
-  // The country the name ends with wins; else the one the point is in or near.
-  const tail = p.n.split(',').pop().trim();
-  let c = p.n.includes(',') && tail !== 'Georgia' ? BY_NAME[tail] : null;
-  if (!c) {
-    const hit = countries.lookupNear(p.la, p.lo, 25);
-    c = hit && C.poly[hit.id] ? C.poly[hit.id].i : null;
-  }
+  const c = countryOf(p);
   const r = c ? regions.forPlace(c, p.n, p.la, p.lo) : null;
   // MapTap names Crimea as Ukraine ("Yalta, Crimea, Ukraine"), so it isn't one
   // of the Russian regions it uses, whatever our outlines say.
@@ -78,22 +34,8 @@ function provinceOf(p) {
 }
 
 (async function () {
-  const n = {}, odd = [];
-  let days = 0;
-  for (let t = Date.parse(from); t <= Date.parse(to); t += 864e5) {
-    const date = iso(new Date(t)), file = path.join(CACHE, date + '.js');
-    if (!fs.existsSync(file)) {
-      const r = await fetch(fileFor(date));
-      if (!r.ok) { odd.push(date + ' (HTTP ' + r.status + ')'); continue; }
-      fs.writeFileSync(file, await r.text());
-      await new Promise(res => setTimeout(res, 150));
-    }
-    const five = places(fs.readFileSync(file, 'utf8'));
-    if (!five) { odd.push(date); continue; }
-    days++;
-    five.forEach(p => { const r = provinceOf(p); if (r) n[r.c + '|' + r.n] = (n[r.c + '|' + r.n] || 0) + 1; });
-  }
-  if (odd.length) console.log('Skipped (not five places):', odd.join(', '));
+  const n = {}, list = await loadDays(from, to, cacheArg), days = list.length;
+  list.forEach(d => d.p.forEach(p => { const r = provinceOf(p); if (r) n[r.c + '|' + r.n] = (n[r.c + '|' + r.n] || 0) + 1; }));
   const sorted = {};
   Object.keys(n).sort().forEach(k => { sorted[k] = n[k]; });
   fs.writeFileSync(path.join(ROOT, 'data', 'maptap-provinces.js'),

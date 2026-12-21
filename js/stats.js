@@ -173,10 +173,27 @@
     return html + '<button class="btn" id="review-misses" data-ids="' + ids.join(',') + '">Review these now</button>';
   }
 
+  // ── What MapTap will probably ask today ───────────────────────────────
+  function forecast() {
+    var f = Engine.maptapForecast(), p1 = function (x) { return Math.round(x * 100) + '%'; };
+    var name = function (cc) { return C.iso[cc] ? C.iso[cc].n : cc; };
+    var list = function (xs, n, label, sep) { return xs.slice(0, n).map(function (x) { return esc(label(x[0])) + ' <span class="muted">' + p1(x[1]) + '</span>'; }).join(sep); };
+    var to = new Date(f.to + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+    return '<div class="table-scroll" tabindex="0" role="region" aria-label="Forecast by round"><table class="fc-table"><thead><tr><th>Round</th><th>Likeliest regions</th><th>Likeliest countries</th></tr></thead><tbody>' +
+      f.rounds.map(function (r, i) {
+        return '<tr><td>' + (i + 1) + (G.MULTIPLIERS[i] > 1 ? ' <b class="mult">×' + G.MULTIPLIERS[i] + '</b>' : '') + '</td><td>' + list(r.regions, 3, function (k) { return G.REGIONS[k].name; }, '<br>') + '</td><td>' + list(r.countries, 3, name, '<br>') + '</td></tr>';
+      }).join('') + '</tbody></table></div>' +
+      '<p class="note">Most likely to come up in any round: ' + list(f.countries, 8, name, ', ') + '.</p>' +
+      (f.lastYear ? '<details class="fc-last"><summary>Last year on this date</summary><p>About 1 round in ' + Math.round(1 / f.reuse) + ' goes back to a place from the same date a year earlier. Last year: ' +
+        f.lastYear.map(function (p) { return esc(window.TTMGame.displayName(p)); }).join('; ') + '.</p></details>' : '') +
+      '<p class="note">Learned from ' + f.days + ' daily games up to ' + to + '. MapTap picks places by hand to fit that day\'s history stories, so this gives the odds for regions and countries, not the exact places. The 5-round game draws from the same odds.</p>';
+  }
+
   function render() {
     var st = Store.state;
     var html = '<h2>Your progress</h2>' + kpis() +
       '<section class="card"><h3>Daily score vs. 950 goal</h3>' + trendChart() + '</section>' +
+      '<section class="card"><h3>MapTap forecast <span class="muted">today\'s game</span></h3>' + forecast() + '</section>' +
       '<section class="card"><h3>By region <span class="muted">weakest first</span></h3>' + regionTable() + '</section>' +
       '<div class="two-col"><section class="card"><h3>Weakest countries</h3>' + countryTable() + '</section>' +
       '<section class="card"><h3>Recent misses</h3>' + missesList() + '</section></div>' +

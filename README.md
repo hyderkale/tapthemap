@@ -2,11 +2,11 @@
 
 A personal practice site for the daily tap-the-globe geography game. You get a place name, tap where it is on a 3D globe, and score up to 100 points by distance. The goal is a **950+ day**, every day.
 
-Practice leans toward weak spots: the Pacific islands, Central & South Asia, Africa south of the Sahara, and the far-flung overseas territories.
+Reviews and drills lean toward weak spots: the Pacific islands, Central & South Asia, Africa south of the Sahara, and the far-flung overseas territories.
 
 ## Modes
 
-- **5-round game**: five places, rounds weighted ×1 ×1 ×2 ×3 ×3, scored out of 1000. Picks lean toward your weakest regions.
+- **5-round game**: five places, rounds weighted ×1 ×1 ×2 ×3 ×3, scored out of 1000. The places, their mix and their order follow MapTap's real games of the past year ([how](#how-the-5-round-game-picks-places)), so your practice score should be a fair guide to the real one. It doesn't lean toward your weak spots; the next two modes do.
 - **Smart review**: spaced repetition. Places you miss come back after 10 minutes, then 1 day, 3 days, 1 week and longer as you nail them (95+, about 250 km). A miss inside a session reappears a few places later.
 - **Region drill**: endless places from one region, or from all your focus regions.
 
@@ -26,6 +26,28 @@ Learn the states and provinces of Brazil, Argentina, China, India, Canada and Ru
 - **Name quiz**: a province lights up and you pick its name from four. The wrong answers are mostly its neighbours.
 
 Each quiz round is 10 provinces of one country. It starts with the provinces due for review, then new ones: those MapTap uses most first, then the biggest, because the big shapes anchor the small ones. A miss comes back a few questions later. Two right answers in a row count as **learned**, and each country's chip shows how many you've learned (e.g. `Brazil 4/10`). Learned provinces come back after a day, 3 days, a week and so on.
+
+## How the 5-round game picks places
+
+MapTap's places are chosen by hand to fit "this day in history" stories, so nothing can say exactly which five come next. The habits behind them are clear, though. `tools/build-maptap-model.js` learns them from past games, and `js/maptap-model.js` draws games with the same habits:
+
+- **Easy to hard.** Since late August 2026, round 1 is mostly big, famous cities (nearly half in Europe) and round 5 mostly small places all over the world. Before that, it ran from US and European towns to far-off capitals, so older games count for less.
+- **One US place a day at most**, on a bit over half of days. Other countries rarely come up twice in a day either.
+- **Places rest** for a month or two before they're used again, so places you've seen lately are skipped.
+- **Last year's date.** About 1 round in 7 returns to a place used on the same date a year earlier (chance alone would give 1 in 140). The game copies this from 1 January 2027, when it has a year to look back on.
+- Weekday makes no difference.
+
+**Checked on games it hadn't seen.** Taught only from days before 6 November 2026, it was compared with the 45 real games from then to 20 December:
+
+| | MapTap | New picker | Old picker |
+|---|---|---|---|
+| Round 1 in Europe | 47% | 42% | 4% |
+| Typical town size, round 1 → round 5 | 1.0M → 160k | 1.0M → 410k | not measured |
+| Days with a country twice | 4% | 9% | 18% |
+| Mix of regions wrong, by round (about 20% is luck with 45 games) | – | 19–26% | 47–62% |
+| MapTap's places within 25 km of one it can pick | – | 85% | 61% |
+
+The real place's region is among the forecast's top three for that round 52% of the time, and its country in the top ten 34% of the time. **Stats → MapTap forecast** shows these odds for today.
 
 ## Scoring (same rules as the real game's published client code)
 
@@ -94,6 +116,7 @@ npm run build:data
 - **Provinces and states:** Natural Earth 1:10m admin-1, simplified by `tools/build-regions.js` (uses mapshaper) into `data/regions.js`. Indonesia is grouped into islands and the UK into its four nations, the way MapTap outlines them. Pakistan (added to MapTap's reveal in December 2026) has its four provinces plus Gilgit-Baltistan, Azad Kashmir and Islamabad, with the old tribal areas inside Khyber Pakhtunkhwa.
 - **Province details:** `tools/build-provinces.js` builds these from `data/regions.js`. Capitals are Natural Earth's admin-1 capitals inside each province. A short list in the script fixes the ones it gets wrong or leaves out (Moscow Oblast → Krasnogorsk, Andhra Pradesh → Amaravati, Río Negro → Viedma) and modernises old spellings (Shenyeng → Shenyang, Archangel → Arkhangelsk). For Indonesia's island groups and the UK's nations it gives the main city instead. Label points come from mapshaper's `-points inner`. `npm test` checks that each label and capital lies in its own province.
 - **Provinces MapTap uses:** `data/maptap-provinces.js` holds, for each province, how many times it was the answer in MapTap's daily game over a stretch of past days (now 1 January to 20 December 2026). It keeps totals only, with no places or dates, and the script refuses today and later so it can't spoil a game. It isn't part of `build:data`; refresh it now and then with `node tools/build-maptap-provinces.js FROM TO` (dates as YYYY-MM-DD, a year at most).
+- **How MapTap picks:** `data/maptap-model.js` holds the habits described above, plus about 4,000 places to draw from: all those MapTap used in the past year, and similar ones from [GeoNames](https://www.geonames.org/) (CC BY 4.0). It has names, points and counts, none of MapTap's stories. It isn't part of `build:data`. To refresh it, download `cities1000.zip` (unzip it) and `admin1CodesASCII.txt` from <https://download.geonames.org/export/dump/> into a folder and run `node tools/build-maptap-model.js FROM TO FOLDER`. Add `--backtest` to repeat the check above without writing anything. Like the province counts, it refuses today and later.
 - **Country names and regions:** [world-countries](https://github.com/mledoze/countries).
 - **Imagery:** [Sentinel-2 cloudless 2024](https://s2maps.eu) by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2024), licensed [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/), so this site must stay non-commercial. It is loaded as zoomable map tiles from EOX (about 10 m per pixel, so rivers, cities and airports show). `assets/earth-base.jpg` is the same imagery as one whole-globe picture, reprojected by `tools/build-base.py` (`python3 tools/build-base.py`, needs Pillow and numpy, then `npm run build:data`). It sits under the tiles while they load and is all you see offline. It is a derivative under the same licence.
 - **Island glow:** small islands at least 100 km from larger land, from Natural Earth 1:10m land and minor islands. Turn it off in Settings to match the real game's look.

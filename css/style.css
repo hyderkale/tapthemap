@@ -314,6 +314,11 @@ body.revealing #prompt { display: none; }
 .about sup { font-size: 0.75rem; }
 
 /* Wide tables scroll inside their card instead of stretching the page */
+.fc-table td { vertical-align: top; line-height: 1.5; }
+.fc-table td:first-child { white-space: nowrap; }
+.fc-table .mult { color: var(--g2); }
+.fc-last { margin: 10px 0; }
+.fc-last summary { cursor: pointer; padding: 6px 0; }
 .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 th.n { white-space: normal; }
 @media (max-width: 420px) {

@@ -123,6 +123,42 @@
     return place;
   }
 
+  // ── MapTap-like picks (data/maptap-model.js). It brings about 2,800 places of its
+  // own, mostly towns, for the 5-round game; they can be reviewed after a miss but
+  // stay out of the drills. ──
+  var MT = window.TTM_MAPTAP_MODEL, mtUses = {}, mtModel = null;
+  var KIND = ['city', 'capital', 'city', 'site'];
+  function popText(k) { return !k ? '' : ' Pop. ~' + (k >= 1000 ? (k / 1000).toFixed(k >= 10000 ? 0 : 1).replace(/\.0$/, '') + 'M' : k + 'k') + '.'; }
+  // Rows: [id, population in thousands, kind, times used, weight], then for places
+  // that aren't in places.js [name, country, lat, lng, province number].
+  var mtPlaces = MT.places.map(function (row) {
+    var kind = row[2] & 3, p = byId[row[0]];
+    if (row[3]) mtUses[row[0]] = row[3];
+    if (!p) {
+      var a1 = MT.adm1[row[9]], k = row[1];
+      p = byId[row[0]] = {
+        id: row[0], n: row[5], cc: row[6], la: row[7], lo: row[8], t: KIND[kind], r: G.regionAt(row[6], C.iso[row[6]].r, row[7], row[8]),
+        d: kind === 1 ? 2 : kind === 3 ? 3 : k >= 5000 ? 1 : k >= 1000 ? 2 : k >= 300 ? 3 : k >= 100 ? 4 : 5,
+        f: ((kind === 1 ? 'Capital of ' + C.iso[row[6]].n + '.' : a1 ? (kind === 2 ? 'Capital of ' : 'In ') + a1 + '.' : '') + popText(k)).trim()
+      };
+    }
+    return { id: p.id, cc: p.cc, r: p.r, la: p.la, lo: p.lo, pop: row[1] * 1000, kind: kind, sub: row[2] > 3, d: p.d, used: row[3], m: row[4] };
+  });
+  function maptapModel() { return mtModel || (mtModel = window.TTMMapTapModel.create(MT, mtPlaces)); }
+  // The country outline a place is in, worked out when first needed.
+  function located(p) {
+    if (p.pc === undefined) {
+      p.pc = window.TTMGlobe.countryNear(p.la, p.lo, 25);
+      var iso = p.pc && C.poly[p.pc] ? C.poly[p.pc].i : null;
+      p.pk = G.continentOf(iso && C.iso[iso] ? G.regionAt(iso, C.iso[iso].r, p.la, p.lo) : p.r);
+    }
+    return p;
+  }
+  function today() {
+    var d = new Date();
+    return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+  }
+
   var Engine = {
     PLACES: PLACES, byId: byId, byRegion: byRegion,
     realId: realId,
@@ -152,20 +188,22 @@
     level: level,
     regionWeight: regionWeight,
 
-    // 5 places across the world, weighted toward weak/focus regions.
+    // Five places as MapTap would pick them, in round order: not leaning to weak
+    // spots (review and drills do that), but skipping places seen lately.
     dailyStyle: function () {
-      var counts = {}, exclude = {}, out = [];
-      var regions = G.REGION_ORDER.slice();
-      while (out.length < 5) {
-        var r = pickRegion(regions, counts, 2);
-        var p = r && pickInRegion(r, exclude);
-        if (!p) { regions = regions.filter(function (x) { return x !== r; }); continue; }
-        counts[r] = (counts[r] || 0) + 1;
-        exclude[p.id] = true;
-        out.push(p);
-      }
-      return shuffle(out);
+      var recent = recentIds(150), M = maptapModel();
+      return M.day({ date: today(), seen: function (j) { return recent[M.places[j].id]; } })
+        .map(function (j) { return located(byId[M.places[j].id]); });
     },
+    // What today's real game will probably hold, and last year's places for the date.
+    maptapForecast: function () {
+      var M = maptapModel(), f = M.forecast(today()), old = M.lastYear(today());
+      f.lastYear = old ? old.map(function (j) { return located(byId[M.places[j].id]); }) : null;
+      f.days = MT.days; f.to = MT.to; f.reuse = MT.prm.reuse;
+      return f;
+    },
+    // How many times MapTap used a place in the year the model learned from.
+    maptapUses: function (id) { return mtUses[id] || 0; },
 
     // Next place for a region drill ('FOCUS' = any focus region).
     drillNext: function (region, exclude) {
@@ -183,7 +221,7 @@
     srsSession: function (n, seedIds) {
       n = n || 10;
       var ids = (seedIds && seedIds.length ? seedIds : this.dueList()).slice(0, seedIds ? n : 7);
-      var out = ids.map(function (id) { return byId[id]; }).filter(Boolean);
+      var out = ids.map(function (id) { return byId[id]; }).filter(Boolean).map(located);
       var exclude = {};
       out.forEach(function (p) { exclude[p.id] = true; });
       var regions = G.REGION_ORDER.slice(), guard = 0;
