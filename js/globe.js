@@ -866,7 +866,11 @@
         var todo = outlineLines(topojson.mesh(topo, coll, filter)), b = outlineBuilder(OUTLINE_ALT), more = [];
         for (var i = 0; i < todo.length; i += 25) more.push(todo.slice(i, i + 25));
         ch.steps = more.map(function (part) { return function () { part.forEach(b.add); }; })
-          .concat(function () { ribbonMeshes(kit, b.done(kit), style, ch.lines, 1); }, ch.steps);
+          .concat(function () {
+            ribbonMeshes(kit, b.done(kit), style, ch.lines, 1);
+            // Hidden until the whole country is ready, or leaving the tab midway would strand them on the globe.
+            ch.lines.forEach(function (m) { m.visible = false; });
+          }, ch.steps);
       });
     }
     lines(function (a, b) { return a !== b && (shown(a.properties) || shown(b.properties)); }, ATLAS_LINE.inner);

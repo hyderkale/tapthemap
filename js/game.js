@@ -12,7 +12,7 @@
 
   var TYPE_LABEL = {
     city: 'City', capital: 'Capital', island: 'Island', monument: 'Landmark', ancient_monument: 'Ancient site',
-    religious_site: 'Religious site', natural_wonder: 'Natural wonder', national_park: 'National park', maptap: 'From your MapTap game'
+    religious_site: 'Religious site', natural_wonder: 'Natural wonder', national_park: 'National park', site: 'Landmark', maptap: 'From your MapTap game'
   };
 
   var S = null;          // current session
@@ -40,6 +40,11 @@
     var reg = placeRegion(place);
     if (!reg) return place.n;
     return G.promptName(place.n, reg.c, reg.n, C.iso[reg.c] ? C.iso[reg.c].n : null);
+  }
+
+  function usedText(place) {
+    var n = Engine.maptapUses(place.id);
+    return n ? ' MapTap used it ' + (n === 1 ? 'once' : n === 2 ? 'twice' : n + ' times') + ' in the past year.' : '';
   }
 
   function tapContinent(polyId, lat, lng) {
@@ -194,7 +199,7 @@
       '<h3>' + esc(displayName(place)) + ' <span class="tag">' + esc(TYPE_LABEL[place.t] || '') + ' · ' + esc(G.REGIONS[place.r].name) + '</span></h3>' +
       (tReg ? '<p class="prov"><span class="prov-key" aria-hidden="true"></span>In <b>' + esc(tReg.n) + '</b>' +
         (C.iso[tReg.c] ? ', ' + esc(C.iso[tReg.c].n) : '') + ' <span class="muted">(' + esc(word) + ' in gold)</span></p>' : '') +
-      '<p class="fact">' + esc(place.f || '') + '</p>' +
+      '<p class="fact">' + esc(((place.f || '') + usedText(place)).trim()) + '</p>' +
       (refs ? '<div class="refs"><div class="refs-h">It is…</div><ul>' + refs + '</ul></div>' : '') +
       lvl + '<p class="srs">' + esc(srsNote) + '</p>' +
       '<button id="next" class="btn primary">' + (last ? 'See results' : 'Next place') + ' <kbd>↵</kbd></button>';

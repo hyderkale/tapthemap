@@ -209,5 +209,67 @@ console.log('Provinces and states');
   });
 }
 
+{
+  console.log('Picking places like MapTap');
+  const fs = require('fs'), path = require('path');
+  const win = {};
+  for (const f of ['places', 'countries', 'maptap-model']) new Function('window', fs.readFileSync(path.join(__dirname, '..', 'data', f + '.js'), 'utf8'))(win);
+  const D = win.TTM_MAPTAP_MODEL, C = win.TTM_COUNTRIES, own = {};
+  win.TTM_PLACES.forEach(p => { own[p.id] = p; });
+  const places = D.places.map(r => {
+    const p = own[r[0]] || { cc: r[6], la: r[7], lo: r[8] };
+    return { id: r[0], n: p.n || r[5], cc: p.cc, r: p.r || G.regionAt(p.cc, C.iso[p.cc].r, p.la, p.lo), la: p.la, lo: p.lo, pop: r[1] * 1000, kind: r[2] & 3, sub: r[2] > 3, d: p.d || 3, used: r[3], m: r[4] };
+  });
+  const M = require('../js/maptap-model.js').create(D, places);
+  let seed = 11;
+  const rand = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  t('every place has a name, a region and a point, once', () => {
+    assert.ok(places.length > 3000);
+    assert.strictEqual(new Set(places.map(p => p.id)).size, places.length);
+    assert.deepStrictEqual(places.filter(p => !p.n || !G.REGIONS[p.r] || !(Math.abs(p.la) <= 90) || !(Math.abs(p.lo) <= 180)).map(p => p.id), []);
+  });
+  t('learned from past days only', () => assert.ok(D.to < new Date().toISOString().slice(0, 10)));
+  t('chances in each round add up to 1', () => M.P.forEach(w => assert.ok(Math.abs(w.reduce((s, x) => s + x, 0) - 1) < 1e-9)));
+  const games = Array.from({ length: 5000 }, () => M.day({ rand }).map(j => places[j]));
+  t('five different places, at least 50 km apart', () => games.forEach(g => {
+    assert.strictEqual(g.length, 5);
+    g.forEach((a, i) => g.slice(i + 1).forEach(b => assert.ok(G.distanceKm(a.la, a.lo, b.la, b.lo) > 49)));
+  }));
+  t('each round has MapTap\'s mix of regions', () => {
+    // Later rounds lose a little of the USA to the one-a-day rule.
+    for (let i = 0; i < 5; i++) D.regions.forEach((r, k) => {
+      const got = games.filter(g => g[i].r === r).length / games.length;
+      assert.ok(Math.abs(got - D.slot[i][k]) < 0.06, `round ${i + 1} ${r}: ${got} vs ${D.slot[i][k]}`);
+    });
+  });
+  t('big places first, small ones last', () => {
+    const mid = i => games.map(g => g[i].pop).sort((a, b) => a - b)[2500];
+    assert.ok(mid(0) > 1.5 * mid(2) && mid(0) > 1.5 * mid(4), [0, 1, 2, 3, 4].map(mid).join(' '));
+  });
+  t('hardly ever two US places in a day', () => assert.ok(games.filter(g => g.filter(p => p.cc === 'US').length > 1).length < 0.03 * games.length));
+  t('places seen lately are skipped', () => {
+    const seen = new Set(M.day({ rand }));
+    for (let k = 0; k < 500; k++) M.day({ rand, seen: j => seen.has(j) }).forEach(j => assert.ok(!seen.has(j)));
+  });
+  t('about 1 round in 7 returns to last year\'s date, only once a year has passed', () => {
+    const next = (+D.to.slice(0, 4) + 1) + '-01-05';
+    assert.strictEqual(M.lastYear(D.to), null);
+    const old = M.lastYear(next);
+    assert.ok(old.length >= 4);
+    const share = Array.from({ length: 3000 }, () => M.day({ rand, date: next })).reduce((s, g) => s + g.filter(j => old.includes(j)).length, 0) / 15000;
+    assert.ok(share > 0.1 && share < 0.17, String(share));
+  });
+
+  const { parseFile } = require('./maptap-days.js');
+  const five = tag => 'cities = [\n' + [1, 2, 3, 4, 5].map(i => `  {\n    name: "${tag} ${i}, [${tag}]",\n    lat: ${i}.5,\n    lng: -${i},\n    trivia: "It\\'s lat: 9, cities = [x] \\"quoted\\""\n  }`).join(',\n') + '\n];\n';
+  t('reads a day\'s game and the year before\'s from the comment under it', () => {
+    const d = parseFile(five('New') + '\n// ===== 2025 =====\n' + five('Old').split('\n').map(l => '// ' + l).join('\n'));
+    assert.deepStrictEqual(d.p.map(p => p.n)[4], 'New 5, [New]');
+    assert.deepStrictEqual([d.p[2].la, d.p[2].lo], [3.5, -3]);
+    assert.strictEqual(d.last[0].n, 'Old 1, [Old]');
+  });
+  t('no earlier game → none', () => assert.strictEqual(parseFile(five('New')).last, null));
+}
+
 if (failed) { console.log('\n' + failed + ' failed'); process.exit(1); }
 console.log('\nAll passed');
